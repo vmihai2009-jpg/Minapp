@@ -578,7 +578,9 @@ export function initPlaylistView(webamp, api) {
     if (k !== 'local') items.push({ label: 'Download', act: 'download' });
     items.push({ label: 'Export to Crate Digger', act: 'port-crate' });
     items.push({ label: 'Generate CSV for Crate Digger', act: 'csv' });
+    items.push({ label: 'Take back from Crate Digger', act: 'crate-remove' }); // removes the file CrateDigger has not imported yet
     if (k !== 'local') items.push({ label: 'Port playlist', sub: [...PORTS.filter(([p]) => !(p === k || (p === 'youtube' && (k === 'ytmusic' || k === 'ytsaved' || k === 'ytlink')))).map(([p, label]) => ({ label, act: 'port-' + p })), ...(k === 'spotify' ? [{ label: 'Sorted copy (experimental)', act: 'port-sorted' }] : [])] });
+    items.push({ label: k === 'local' ? 'Delete playlist...' : k === 'ytsaved' || k === 'ytlink' ? 'Remove from Minapp...' : 'Hide in Minapp...', act: 'delete' });
     return items;
   }
   function songItems() {
@@ -592,6 +594,7 @@ export function initPlaylistView(webamp, api) {
         { label: 'YouTube', sub: !data ? none('Loading...') : ytl && ytl.length ? ytl : none(yt && yt.signedIn ? 'No playlists' : 'Sign in to YouTube first') },
       ] },
       { label: 'Download', sub: [{ label: 'YouTube', act: 'download-youtube' }, { label: 'CrateDigger', act: 'download-crate' }] },
+      { label: 'Export playing playlist to Crate Digger', act: 'crate-current' },
     ];
   }
   function closePop() { popCtx = null; pops.forEach((p) => p.el && p.el.remove()); pops = []; }
@@ -644,12 +647,13 @@ export function initPlaylistView(webamp, api) {
   function popAct(it) {
     if (!it || !it.act || it.off || !popCtx) return;
     const f = popCtx; closePop();
+    if (f.song && it.act === 'crate-current') { say('EXPORTING...'); api.listsAction('crate-current', '', '', '').then((m) => { if (m) say(m); }, () => say('DID NOT WORK')); return; }
     if (f.song) {
       say(it.act.startsWith('export') ? 'ADDING...' : it.act === 'download-crate' ? 'SENDING...' : 'LOOKING ON YOUTUBE...');
       api.songAction(it.act, f.song, it.target || '').then((m) => { if (m) say(m); if (it.act.startsWith('export')) load(true); }, () => say('DID NOT WORK'));
       return;
     }
-    say(it.act === 'download' ? 'DOWNLOAD...' : it.act === 'csv' || it.act === 'port-crate' ? 'WRITING CSV...' : 'PORT: WORKING...');
+    say(it.act === 'download' ? 'DOWNLOAD...' : it.act === 'csv' || it.act === 'port-crate' ? 'WRITING CSV...' : it.act === 'delete' || it.act === 'crate-remove' ? 'ASKING...' : 'PORT: WORKING...');
     api.listsAction(it.act, f.kind, f.id, f.name).then((m) => { if (m) say(m); load(true); }, () => say('DID NOT WORK'));
   }
   // On a Mac the browser raises "contextmenu" as the button goes down (Windows: when it comes up), and a Mac may deliver the

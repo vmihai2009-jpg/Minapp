@@ -1,5 +1,10 @@
 # What's new in Minapp
 
+## 1.9.70
+- Delete a playlist: right-click it in the playlist window. A local playlist goes to the Trash / Recycle Bin (after a confirm, so you can get the files back). A list saved only inside Minapp (a copy or a pasted link) is removed from Minapp. Lists that live on your Spotify, YouTube or SoundCloud account are only hidden in Minapp, never deleted there; MENU > Export shows "Show hidden playlists again".
+- Took by mistake? Right-click a playlist > "Take back from Crate Digger", or MENU > Export > CrateDigger > "Take back what I sent". This removes the files CrateDigger has not imported yet. Once CrateDigger has imported a list, only CrateDigger can remove it, and Minapp says so.
+- Export the playlist that is playing right now (for example a YouTube playlist you are listening to): MENU > Export > CrateDigger > "Export the playlist that is playing now", or right-click a song > "Export playing playlist to Crate Digger".
+
 ## 1.9.69
 - The older drop-down menu for a playlist (Copy to…, Download…) now also has "Export to Crate Digger", so it is the same everywhere. The green bar from 1.9.62 on already has it.
 
