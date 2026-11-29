@@ -874,11 +874,13 @@ async function getSpotifyPlaylists(force) {
 }
 // uri: a playlist, album, artist or single song. ctx (songs only): the album or playlist it is played from, so the
 // music carries on with the next song afterwards (and because Spotify is more willing to start a song that way)
+let spotCtxNow = '';
 async function playSpotifyContext(uri, ctx) {
   if (!/^spotify:((playlist|album|track|artist):[A-Za-z0-9]+|user:[^:\s]+:collection)$/.test(uri)) return { ok: false, message: 'Unknown playlist' };
   const isTrack = uri.includes(':track:');
   if (!isTrack || !/^spotify:((playlist|album|artist):[A-Za-z0-9]+|user:[^:\s"]+:collection)$/.test(String(ctx || ''))) ctx = ''; // collection: Liked songs
   const bodies = isTrack ? [...(ctx ? [{ context_uri: ctx, offset: { uri } }] : []), { uris: [uri] }] : [{ context_uri: uri }];
+  const ctxNow = isTrack ? ctx : uri; spotCtxNow = /^spotify:(playlist|user:)/.test(ctxNow) ? ctxNow : ''; // remembered for "Export current playlist"
   if (source !== 'spotify') await setSource('spotify');
   // Spotify's Web API starts the music without touching the Spotify window, so it goes first wherever Spotify is connected
   const viaApi = async () => {
@@ -1403,8 +1405,15 @@ async function listsAll(force, wantYtm) {
   // ...read in the background: its hidden window can take long (or never answer), and that must not hold up the
   // Spotify, YouTube and local lists. Until it answers the folder says Loading and the panel asks again shortly.
   // ...and only while its folder is open: its page is heavy, so it is not kept running for nothing
-  const ytmusic = wantYtm ? ytmSoon(!!force) : (ytmLib ? ytmLib.data : { signedIn: true, items: [], idle: true });
-  const soundcloud = await scListsData(!!force);
+  let ytmusic = wantYtm ? ytmSoon(!!force) : (ytmLib ? ytmLib.data : { signedIn: true, items: [], idle: true });
+  let soundcloud = await scListsData(!!force);
+  const hid = new Set(readCfg().hiddenLists || []), vis = (kind, arr, idOf) => (arr || []).filter((p) => !hid.has(kind + '|' + idOf(p)));
+  if (hid.size) {
+    if (spotify && spotify.items) spotify = { ...spotify, items: vis('spotify', spotify.items, (p) => 'spotify:playlist:' + p.id) };
+    youtube.items = vis('youtube', youtube.items, (p) => p.id);
+    if (ytmusic && ytmusic.items) ytmusic = { ...ytmusic, items: vis('ytmusic', ytmusic.items, (p) => p.id) }; // copies: the cached lists stay whole
+    if (soundcloud && soundcloud.items) soundcloud = { ...soundcloud, items: vis('soundcloud', soundcloud.items, (p) => p.id) };
+  }
   return { spotify, youtube, ytmusic, soundcloud, local: library.playlists().filter((p) => p.count > 0).map((p) => ({ name: p.name, n: p.count })) };
 }
 // a quick YouTube search: read the results page YouTube serves to browsers and take the videos out of its data
@@ -1530,6 +1539,7 @@ async function listSongs(kind, id) {
   return vids.map((v) => ({ t: v.title, title: v.title, link: v.id && /^[\w-]{11}$/.test(v.id) ? 'https://www.youtube.com/watch?v=' + v.id : '', kind: kind === 'ytmusic' ? 'ytmusic' : 'youtube', id: v.id, all, list: kind === 'ytmusic' ? id : '' }));
 }
 // right-click bar in the playlist window: download / CSV for Crate Digger / port to another service
+const csvFileName = (name) => String(name).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.csv';
 function csvCell(v) { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 async function exportCsv(kind, id, name, toInbox) {
   const rows = await listSongs(kind, id);
@@ -1543,7 +1553,7 @@ function writeCsv(rows, name, toInbox) {
   const head = ['Track URI', 'Track Name', 'Album Name', 'Artist Name(s)', 'Release Date', 'Duration (ms)'];
   const lines = [head.join(',')].concat(rows.map((r) => { const [t, a] = split(r); return [/^spotify:track:/.test(r.uri || '') ? r.uri : '', t, r.album || '', a, r.released || '', r.ms || ''].map(csvCell).join(','); }));
   const dir = toInbox ? crateInbox() : path.join(app.getPath('documents'), 'Minapp', 'Crate Digger'); fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, String(name).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.csv');
+  const file = path.join(dir, csvFileName(name));
   const tmp = file + '.part'; fs.writeFileSync(tmp, '\ufeff' + lines.join('\r\n') + '\r\n'); fs.renameSync(tmp, file); // BOM so accents open right in Excel / Numbers; renamed when complete so CrateDigger never reads half a file
   log('csv written: ' + file + ' (' + rows.length + ' songs)');
   if (!toInbox) shell.showItemInFolder(file);
@@ -1562,6 +1572,94 @@ async function sendToCrate(lists) { // lists: [{ kind, id, name }]
     try { const f = await exportCsv(l.kind, l.id, l.name, true); if (f) { sent++; songs += Math.max(0, fs.readFileSync(f, 'utf8').split('\n').length - 2); } } catch (e) { log('send to cratedigger: ' + l.name + ': ' + e.message); }
   }
   return { sent, songs };
+}
+// what Minapp is playing right now, as a playlist it can export: { kind, id, name } or null (with a reason for the message)
+async function currentListSpec() {
+  const name = (n, d) => String(n || d).slice(0, 100);
+  if (source === 'spotify') {
+    if (!spotCtxNow) return { why: 'Minapp does not know which Spotify playlist is playing. Open it in the playlist window, right-click it and pick Export to Crate Digger.' };
+    let nm = /:collection$/.test(spotCtxNow) ? 'Spotify Liked songs' : 'Spotify playlist';
+    try { const d = await listsAll(false, false); const p = ((d.spotify && d.spotify.items) || []).find((x) => 'spotify:playlist:' + x.id === spotCtxNow); if (p) nm = p.name; } catch {}
+    return { kind: 'spotify', id: spotCtxNow, name: nm };
+  }
+  if (source === 'local') {
+    if (scNow) return { why: 'A SoundCloud list is playing: right-click it in the playlist window and pick Export to Crate Digger.' };
+    return localName ? { kind: 'local', id: localName, name: localName } : { why: 'No playlist is playing.' };
+  }
+  if (source === 'ytmusic') {
+    let list = '';
+    try { list = new URL(ytmWin.webContents.getURL()).searchParams.get('list') || ''; } catch {}
+    return list ? { kind: 'ytmusic', id: list, name: name(ytmState.playlist, 'YouTube Music playlist') } : { why: 'YouTube Music is not playing a playlist (only a single song).' };
+  }
+  if (source === 'youtube') {
+    const t = readCfg().yt;
+    if (!t) return { why: 'No YouTube playlist is open.' };
+    const acct = ytApi.signedIn() && ytApi.playlists().find((p) => p.title === t.name);
+    if (acct) return { kind: 'youtube', id: acct.id, name: acct.title };
+    if (t.ids) return { kind: 'ytsaved', id: t.name || 'YouTube list', name: name(t.name, 'YouTube list'), ids: t.ids };
+    if (t.list) return { kind: 'ytlink', id: t.list, name: name(t.name, 'YouTube playlist') };
+    return { why: 'Only a single video is open, not a playlist.' };
+  }
+  return { why: 'No playlist is playing.' };
+}
+async function exportCurrentToCrate() {
+  const spec = await currentListSpec();
+  if (!spec.kind) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: spec.why }); return 'NOTHING TO EXPORT'; }
+  if (spec.ids) { // an unsaved list of videos (search results, a copy): read it straight from what is playing
+    if (!ytApi.signedIn()) { dialog.showMessageBox(win, { message: 'Sign in to YouTube first', detail: 'Minapp needs your YouTube sign-in to read the song names of this list (menu > Accounts).' }); return 'SIGN IN TO YOUTUBE FIRST'; }
+    const rows = (await ytApi.titles(spec.ids)).map((v) => ({ t: v.title, title: v.title, ms: v.ms }));
+    if (!rows.length) return 'NOTHING TO EXPORT';
+    const f = writeCsv(rows, spec.name, crateInstalled());
+    if (crateInstalled()) { openCrate(); return 'SENT TO CRATEDIGGER'; }
+    return f ? 'CSV SAVED' : 'DID NOT WORK';
+  }
+  if (crateInstalled()) { const r = await sendToCrate([spec]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
+  await exportCsv(spec.kind, spec.id, spec.name); return 'CSV SAVED';
+}
+// ---------- taking back what was sent to CrateDigger ----------
+// Minapp only hands CrateDigger CSV files in its inbox folder. A file still sitting there has not been imported yet and can be removed.
+// Once CrateDigger has imported it (it opens and reads the inbox), the songs live inside CrateDigger and only CrateDigger can remove them.
+const crateWaiting = () => { try { return fs.readdirSync(crateInbox()).filter((f) => /\.csv$/i.test(f)); } catch { return []; } };
+async function takeBackFromCrate(names) { // names: playlist names, or null for every file waiting
+  if (!isMac) { dialog.showMessageBox(win, { message: 'CrateDigger runs on the Mac only' }); return 'MAC ONLY'; }
+  const waiting = crateWaiting();
+  const files = names ? names.map(csvFileName).filter((f) => waiting.includes(f)) : waiting;
+  if (!files.length) {
+    dialog.showMessageBox(win, { type: 'info', message: names ? 'That playlist is no longer waiting in CrateDigger\'s inbox' : 'Nothing is waiting in CrateDigger\'s inbox', detail: 'CrateDigger already imported it (or it was never sent from here). Minapp cannot reach inside CrateDigger: to remove those songs, delete the playlist in CrateDigger itself.' });
+    return 'ALREADY IMPORTED';
+  }
+  const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Remove from the inbox', 'Cancel'], defaultId: 1, cancelId: 1, message: `Take ${files.length} playlist${files.length === 1 ? '' : 's'} back from CrateDigger?`, detail: files.slice(0, 12).map((f) => '• ' + f.replace(/\.csv$/i, '')).join('\n') + (files.length > 12 ? `\n…and ${files.length - 12} more` : '') + '\n\nThese have not been imported yet, so they will simply never arrive. Your playlists in Spotify, YouTube and Minapp are not touched.\n\nIf CrateDigger has already imported other lists, Minapp cannot undo that: remove those inside CrateDigger.' });
+  if (r.response !== 0) return null;
+  let n = 0;
+  for (const f of files) { try { fs.unlinkSync(path.join(crateInbox(), f)); n++; } catch (e) { log('take back: ' + f + ': ' + e.message); } }
+  log('taken back from CrateDigger inbox: ' + n);
+  return `TOOK BACK ${n}`;
+}
+// ---------- delete a playlist (from the right-click bar) ----------
+// What it does depends on where the list lives. Accounts (Spotify, YouTube, SoundCloud) are never touched: the list is only hidden in Minapp.
+async function deleteList(kind, id, name) {
+  const cfg = readCfg();
+  if (kind === 'local') {
+    const dir = path.join(library.dir, library.safeName(id)), n = library.tracks(id).length;
+    if (!fs.existsSync(dir)) return 'NOT FOUND';
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Move to ' + (isMac ? 'Trash' : 'Recycle Bin'), 'Cancel'], defaultId: 1, cancelId: 1, message: `Delete "${name}"?`, detail: `This playlist is a folder of ${n} song file${n === 1 ? '' : 's'} on this computer. They will be moved to the ${isMac ? 'Trash' : 'Recycle Bin'}, so you can still get them back from there.\n\nNothing is deleted from Spotify or YouTube.` });
+    if (r.response !== 0) return null;
+    if (localName === id && source === 'local') { try { await setSource('local'); } catch {} }
+    await shell.trashItem(dir);
+    return 'DELETED';
+  }
+  if (kind === 'ytsaved' || kind === 'ytlink') {
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Remove from Minapp', 'Cancel'], defaultId: 1, cancelId: 1, message: `Remove "${name}" from Minapp?`, detail: 'This list was saved inside Minapp (a copy or a pasted link). It is removed from Minapp only. Nothing is deleted from YouTube or Spotify, and no files are touched.' });
+    if (r.response !== 0) return null;
+    if (kind === 'ytsaved') writeCfg({ ytLists: (cfg.ytLists || []).filter((x) => x.name !== id) });
+    else writeCfg({ yt: null });
+    return 'REMOVED';
+  }
+  const where = { spotify: 'Spotify', youtube: 'YouTube', ytmusic: 'YouTube Music', soundcloud: 'SoundCloud' }[kind] || 'its service';
+  const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Hide in Minapp', 'Cancel'], defaultId: 1, cancelId: 1, message: `Hide "${name}" in Minapp?`, detail: `This playlist lives on your ${where} account. Minapp does not delete it there: it only stops showing it in Minapp. You can bring hidden playlists back from MENU > Export > Show hidden playlists again.\n\nTo really delete it, do that in ${where}.` });
+  if (r.response !== 0) return null;
+  writeCfg({ hiddenLists: [...new Set([...(cfg.hiddenLists || []), kind + '|' + id])] });
+  return 'HIDDEN';
 }
 async function sendEverythingToCrate() {
   if (!isMac) { dialog.showMessageBox(win, { message: 'CrateDigger runs on the Mac only' }); return; }
@@ -1648,6 +1746,9 @@ ipcMain.handle('song:action', async (_e, action, song, target) => {
 ipcMain.handle('lists:action', async (_e, action, kind, id, name) => {
   kind = String(kind); id = String(id || ''); const nm = String(name || 'Playlist').slice(0, 100);
   try {
+    if (action === 'delete') return await deleteList(kind, id, nm);
+    if (action === 'crate-remove') return await takeBackFromCrate([nm]);
+    if (action === 'crate-current') return await exportCurrentToCrate();
     if (action === 'port-crate' && crateInstalled()) { const r = await sendToCrate([{ kind, id, name: nm }]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
     if (action === 'csv' || action === 'port-crate') { await exportCsv(kind, id, nm); return 'CSV SAVED'; }
     if (action === 'port-sorted' && !readCfg().expOn) { experimentalMenu(); return null; }
@@ -2944,9 +3045,12 @@ function menuItems() {
     { type: 'separator' },
     { label: 'Export', submenu: [
       { label: 'CrateDigger', submenu: [
+        { label: 'Export the playlist that is playing now', click: () => exportCurrentToCrate().then((m) => { if (m && !/^(NOTHING|SIGN)/.test(m)) dialog.showMessageBox(win, { message: m === 'CSV SAVED' ? 'Saved as a CSV (CrateDigger is not installed here)' : 'Sent to CrateDigger', detail: 'The playlist that is playing now.' }); }) },
         { label: 'Send everything to CrateDigger…', click: sendEverythingToCrate },
+        { label: 'Take back what I sent (not yet imported)…', click: () => takeBackFromCrate(null) },
         { label: 'Get CrateDigger', click: () => shell.openExternal(CRATE_PAGE) },
       ] },
+      ...((readCfg().hiddenLists || []).length ? [{ label: `Show hidden playlists again (${readCfg().hiddenLists.length})`, click: () => { writeCfg({ hiddenLists: [] }); buildMenu(); } }] : []),
     ] },
     { label: 'Settings', submenu: [
       { label: 'Global hotkeys (Ctrl+Alt+←/→/↓/↑, L = like, I = lyrics)', type: 'checkbox', checked: cfgOn('hotkeys', true), click: () => { toggleCfg('hotkeys', true)(); registerHotkeys(); } },
