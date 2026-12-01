@@ -67,7 +67,7 @@ build() {
   rebrand_engine "$E" || { rm -rf "$NEW"; LOG "could not rename the engine"; exit 1; }
   xattr -cr "$E" 2>/dev/null
   codesign --force --deep --sign - "$E" >/dev/null 2>&1
-  cp "$ENGINE_DIR/.version" "$NEW/.version" 2>/dev/null
+  cp "$ENGINE_DIR/.version" "$NEW/.version" 2>/dev/null; cp "$ENGINE_DIR/.engine" "$NEW/.engine" 2>/dev/null
   rm -rf "$NEW/x"
   if has_arm64 "$(engine_bin "$E")" && codesign --verify --deep "$E" >/dev/null 2>&1; then
     LOG "native engine ready"
