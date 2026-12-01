@@ -18,8 +18,10 @@ WHERE THINGS LIVE
 - The app: Minapp.app (in Applications, or wherever you put it).
 - Everything else (the player engine, your settings, your skins, the log): ~/Library/Application Support/Minapp
   (Minapp menu > Settings > Open data folder). Your skins are in its "skins" folder.
-- Updating: replace Minapp.app with a newer one and open it; it rebuilds the engine (quick, no new download)
-  and keeps your settings and skins.
+- Updating: use Minapp's own Update button, or replace Minapp.app with a newer one and open it. Either way the
+  player engine is left exactly as it is and only Minapp's code is refreshed (in the "app" folder next to the
+  engine), so macOS keeps the permissions you gave Minapp (Screen & System Audio Recording, Spotify) and does not
+  ask for them again. Your settings and skins are kept too.
 
 UNINSTALL
 Double-click "Uninstall Minapp.command" (right-click > Open the first time). It asks, then:

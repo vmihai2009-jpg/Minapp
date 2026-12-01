@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.71
+- Mac: updates no longer make macOS ask again for Screen & System Audio Recording (visualizer), sound and Spotify permissions. The cause: opening a newer Minapp.app made the launcher rebuild the player engine, and macOS treats a rebuilt engine as a new app. The launcher now leaves the engine alone and only refreshes Minapp's code next to it. If the engine ever has to be rebuilt, it is signed with a fixed identity (com.minapp.player) so macOS can still recognise it.
+- Minapp also refreshes the small launcher script in Applications by itself after an update, so you do not need to reinstall the app by hand to get this fix. (If your player engine is a very old kind, it is rebuilt once and macOS asks one last time.)
+
 ## 1.9.70
 - Delete a playlist: right-click it in the playlist window. A local playlist goes to the Trash / Recycle Bin (after a confirm, so you can get the files back). A list saved only inside Minapp (a copy or a pasted link) is removed from Minapp. Lists that live on your Spotify, YouTube or SoundCloud account are only hidden in Minapp, never deleted there; MENU > Export shows "Show hidden playlists again".
 - Took by mistake? Right-click a playlist > "Take back from Crate Digger", or MENU > Export > CrateDigger > "Take back what I sent". This removes the files CrateDigger has not imported yet. Once CrateDigger has imported a list, only CrateDigger can remove it, and Minapp says so.

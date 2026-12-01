@@ -8,7 +8,13 @@ SUP="$HOME/Library/Application Support/Minapp"
 ENGINE_DIR="$SUP/engine"
 ENGINE="$ENGINE_DIR/Minapp.app"
 CACHE="$SUP/downloads"
+EXT="$SUP/app"
 ELECTRON_VERSION="44.7.0"; WEBAMP_VERSION="2.3.1"
+# Bump ENGINE_RECIPE only when the engine itself has to be built differently. A new Minapp version must NEVER rebuild
+# the engine: macOS ties the permissions Minapp was given (Screen & System Audio Recording, Spotify control) to the
+# engine's signature, and rebuilding it makes macOS ask for all of them again.
+ENGINE_RECIPE=2
+STAMP="electron-$ELECTRON_VERSION-r$ENGINE_RECIPE"
 WANT="$(cat "$RES/VERSION" 2>/dev/null || echo 0)"
 # uname -m answers x86_64 when macOS runs this script under Rosetta, so ask the hardware instead
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then ARCH=arm64; else ARCH=x64; fi
@@ -40,6 +46,22 @@ case "$APP_DIR" in
       fi
     fi;;
 esac
+
+# Gives the engine its (free, ad-hoc) signature. An ad-hoc signature is normally identified by a hash of the exact
+# contents, which changes whenever anything inside changes. So the program is signed with an explicit rule, "this is
+# com.minapp.player", which stays true for any rebuild; macOS then recognises a rebuilt Minapp as the same app and keeps
+# its permissions. If that signing does not verify, the plain ad-hoc signature is used instead (the app still runs).
+sign_engine() {
+  local E="$1" C="$1/Contents" x ok=1
+  xattr -cr "$E" 2>/dev/null
+  for x in "$C"/Frameworks/*.framework "$C"/Frameworks/*.app; do
+    [ -e "$x" ] || continue
+    codesign --force --deep --sign - "$x" >/dev/null 2>&1 || ok=0
+  done
+  if [ "$ok" = 1 ] && codesign --force --sign - -r='designated => identifier "com.minapp.player"' "$E" >/dev/null 2>&1 \
+      && codesign --verify --deep --strict "$E" >/dev/null 2>&1; then return 0; fi
+  codesign --force --deep --sign - "$E" >/dev/null 2>&1
+}
 
 build_engine() {
   # an older Minapp may still be running from the folder we are about to replace: ask it to quit first
@@ -79,9 +101,8 @@ build_engine() {
   setp NSAppleEventsUsageDescription "Minapp reads what the Spotify app is playing and sends it play, pause and skip commands."
   rebrand_engine "$E" || fail "Could not name the engine."
   # the file was modified, so give it a fresh (ad-hoc, free) signature; Apple silicon refuses unsigned code
-  xattr -cr "$E" 2>/dev/null
-  codesign --force --deep --sign - "$E" >/dev/null 2>&1
-  echo "$WANT" > "$TMP/.version"
+  sign_engine "$E"
+  echo "$WANT" > "$TMP/.version"; echo "$STAMP" > "$TMP/.engine"
   rm -rf "$TMP/x" "$TMP/w"
   mv "$TMP" "$ENGINE_DIR"
   cp "$RES/Uninstall Minapp.command" "$SUP/Uninstall Minapp.command" 2>/dev/null && chmod +x "$SUP/Uninstall Minapp.command"
@@ -119,13 +140,47 @@ wrong_chip() {
   case "$a" in *arm64*) return 1;; *) return 0;; esac
 }
 
-if [ ! -d "$ENGINE" ] || [ "$(cat "$ENGINE_DIR/.version" 2>/dev/null)" != "$WANT" ] || wrong_chip; then
-  build_engine
-fi
+# Does the engine already contain the code that can start Minapp's updates from outside the engine (1.9.39 and later)?
+engine_loads_outside_code() { grep -q "__minappBase" "$ENGINE/Contents/Resources/app/main.js" 2>/dev/null; }
+engine_current() {
+  [ -d "$ENGINE" ] && ! wrong_chip && engine_loads_outside_code || return 1
+  if [ -f "$ENGINE_DIR/.engine" ]; then [ "$(cat "$ENGINE_DIR/.engine")" = "$STAMP" ]; return; fi
+  # an engine from before the stamp existed: accept it when it is the same Electron version, and mark it
+  local v; v="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$ENGINE/Contents/Frameworks/Electron Framework.framework/Resources/Info.plist" 2>/dev/null)"
+  [ "$v" = "$ELECTRON_VERSION" ] && { echo "$STAMP" > "$ENGINE_DIR/.engine"; return 0; }
+  return 1
+}
+if ! engine_current; then build_engine; fi
+
+# This app's code is newer than what the engine is running? Put it next to the engine (Application Support/Minapp/app),
+# never into it, so the engine and its permissions stay exactly as they are. (Minapp's own Update button does the same.)
+pkgver() { sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9.]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -1; }
+newer_than() { [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+sync_app_code() {
+  local base ext active new f
+  base="$(pkgver "$ENGINE/Contents/Resources/app")"
+  ext="$(pkgver "$EXT")"
+  active="$base"; [ -f "$EXT/.base" ] && [ "$(cat "$EXT/.base")" = "$base" ] && [ -n "$ext" ] && active="$ext"
+  newer_than "$WANT" "$active" || return 0
+  # never replace the code of a running Minapp
+  pgrep -f "^$ENGINE/Contents/" >/dev/null 2>&1 && return 0
+  new="$EXT.new"; rm -rf "$new"
+  cp -R "$ENGINE/Contents/Resources/app" "$new" || { rm -rf "$new"; return 0; }   # brings along Webamp (node_modules)
+  for f in "$new"/* "$new"/.[!.]*; do
+    case "$(basename "$f")" in node_modules|data|package.json) ;; *) [ -e "$RES/app/$(basename "$f")" ] || rm -rf "$f";; esac
+  done
+  for f in "$RES/app"/*; do
+    case "$(basename "$f")" in node_modules|data|package.json) ;; *) rm -rf "$new/$(basename "$f")"; cp -R "$f" "$new/";; esac
+  done
+  cp "$RES/app/package.json" "$new/package.json"
+  echo "$base" > "$new/.base"; rm -f "$new/.starting"
+  rm -rf "$EXT" && mv "$new" "$EXT" || rm -rf "$new"
+}
+sync_app_code
 
 [ -d "$ENGINE" ] || fail "Minapp is not set up correctly. Open it again to retry."
 # an engine built before the rename still has the "Electron" program name: rename it now (only when Minapp is not running)
 if [ -f "$ENGINE/Contents/MacOS/Electron" ] && ! pgrep -f "^$ENGINE/Contents/" >/dev/null 2>&1; then
-  rebrand_engine "$ENGINE" && { xattr -cr "$ENGINE" 2>/dev/null; codesign --force --deep --sign - "$ENGINE" >/dev/null 2>&1; }
+  rebrand_engine "$ENGINE" && sign_engine "$ENGINE"
 fi
 open "$ENGINE"
