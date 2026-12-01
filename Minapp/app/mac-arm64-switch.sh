@@ -89,6 +89,7 @@ swap() {
     mv "$ENGINE_DIR.intel-old" "$ENGINE_DIR"; LOG "swap: could not move the new engine in"; exit 1
   fi
   rm -rf "$ENGINE_DIR.intel-old"
+  chflags hidden "$ENGINE" "$ENGINE_DIR" 2>/dev/null   # keep the engine out of Spotlight (only a Finder flag)
   LOG "swapped to the native engine"
   # older launchers pick the wrong chip: replace them with the one shipped in this version
   L="$ENGINE/Contents/Resources/app/mac-launcher.sh"
