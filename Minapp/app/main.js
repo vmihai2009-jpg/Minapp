@@ -3225,6 +3225,18 @@ app.whenReady().then(() => {
   if (isMac) {
     log('engine: ' + process.arch + (app.runningUnderARM64Translation ? ' (translated by Rosetta: slow)' : ' (native)') + ', Electron ' + process.versions.electron);
     if (inMacBundle && app.runningUnderARM64Translation && !process.env.SKIN_FAKE) setTimeout(macArm64Switch, 20000);
+    // Mac: the launcher in Applications (a small script) is not replaced by an in-app update, so an old launcher would still
+    // rebuild the engine when a new zip is installed. Hand it the current script (it is only a script; the engine and its
+    // macOS permissions are not touched).
+    if (inMacBundle && !process.env.SKIN_FAKE) {
+      try {
+        const L = path.join(__dirname, 'mac-launcher.sh');
+        if (fs.existsSync(L)) for (const a of ['/Applications/Minapp.app', path.join(os.homedir(), 'Applications', 'Minapp.app')]) {
+          const T = path.join(a, 'Contents', 'MacOS', 'Minapp');
+          if (fs.existsSync(T) && !fs.readFileSync(T).equals(fs.readFileSync(L))) { fs.writeFileSync(T, fs.readFileSync(L)); fs.chmodSync(T, 0o755); log('launcher refreshed: ' + T); }
+        }
+      } catch {}
+    }
   }
   // start the Spotify helper right now, in parallel with the window loading, instead of on the first poll
   if (isWin && !process.env.SKIN_FAKE) { try { psStart(); } catch (e) { log('helper pre-start failed: ' + e.message); } }
