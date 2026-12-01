@@ -505,7 +505,7 @@ ipcMain.handle('milk:set', (_e, patch) => {
   for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
   const next = { ...before, ...clean };
   writeCfg({ milk: next });
-  if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; applyAudio(); }
+  if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; if (next.input === 'system') capExplicit = true; applyAudio(); }
   return next;
 });
 function screensList() {
@@ -559,6 +559,18 @@ async function runCapture(mode) {
 // input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
 const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
+// Mac: listening to the system sound needs "Screen & System Audio Recording". Asking macOS for it pops up a system dialog
+// every time Minapp tries without the permission, so Minapp only tries when it is already granted, or once when the person
+// has just asked for it (turned the visualizer on or picked "system sound" in Milkdrop settings). Otherwise the visualizer
+// uses its generic beat, and the menu says how to allow it.
+let capExplicit = false;
+function macCaptureStatus() { try { return systemPreferences.getMediaAccessStatus('screen'); } catch { return 'unknown'; } }
+function macCaptureAllowed() {
+  if (macCaptureStatus() === 'granted') return true;
+  if (capExplicit && !readCfg().macCapAsked) { capExplicit = false; writeCfg({ macCapAsked: true }); return true; }
+  capExplicit = false;
+  return false;
+}
 function desiredMode() {
   const mc = milkCfg();
   const dev = mc.input === 'device' && mc.device ? mc.device : '';
@@ -569,6 +581,7 @@ function desiredMode() {
   if (eqOn && (playerSrc === 'youtube' || eqPref === 'capture')) mode = { kind: 'eq', src: playerSrc };
   else if (vizOn && !vizFailed) mode = dev ? { kind: 'viz', src, device: dev } : { kind: 'viz', src };
   if (mode && mode.src === 'youtube' && !playerWin()) mode = null;
+  if (mode && mode.src === 'system' && isMac && !macCaptureAllowed()) mode = null; // never ask macOS for permission at start-up
   if (mode && mode.src === 'system' && !isWin && !(isMac && mode.kind === 'viz')) mode = null; // on a Mac only the listen-only visualizer capture, never the mute-and-replay equalizer
   return mode;
 }
@@ -3108,7 +3121,8 @@ function menuItems() {
     ] },
     { label: 'Sound', submenu: [
       { label: eqLabel, type: 'checkbox', checked: eqOn, click: toggleEq },
-      ...(isWin || isMac ? [{ label: 'Visualizer follows the music', type: 'checkbox', checked: vizOn, click: async () => { vizOn = !vizOn; vizFailed = false; writeCfg({ viz: vizOn }); await applyAudio(); } }] : []),
+      ...(isWin || isMac ? [{ label: 'Visualizer follows the music', type: 'checkbox', checked: vizOn, click: async () => { vizOn = !vizOn; vizFailed = false; if (vizOn) capExplicit = true; writeCfg({ viz: vizOn }); await applyAudio(); } }] : []),
+      ...(isMac && macCaptureStatus() !== 'granted' ? [{ label: 'Visualizer: allow Minapp to hear the music…', click: () => { capExplicit = false; shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'); dialog.showMessageBox(win, { type: 'info', message: 'Allow Minapp under Screen & System Audio Recording', detail: 'In the System Settings window that just opened, switch Minapp on (if there are two Minapp lines, switch both on, or remove the old one with the minus button and open Minapp again). Then quit and reopen Minapp. Until then the visualizer uses a generic beat.' }); } }] : []),
       sleepMenu(),
     ] },
     { type: 'separator' },

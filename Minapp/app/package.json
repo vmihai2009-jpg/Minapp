@@ -1,6 +1,6 @@
 {
   "name": "minapp",
-  "version": "1.9.73",
+  "version": "1.9.76",
   "description": "Minapp: a Winamp-skinned player for Spotify and YouTube",
   "main": "main.js",
   "scripts": {

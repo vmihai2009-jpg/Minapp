@@ -1,7 +1,10 @@
 # What's new in Minapp
 
-## 1.9.73
+## 1.9.76
 - Mac: Cmd+Space no longer shows a second "Minapp" (the player engine Minapp builds for itself). The engine is now marked hidden, so only the real Minapp app is listed. Nothing inside the engine changes, so macOS keeps your Screen & System Audio and Spotify permissions. If the extra entry is still there right after updating, it disappears once Spotlight refreshes (a minute, or after the next restart).
+
+## 1.9.75
+- Mac: Minapp no longer asks for "record this computer's screen and audio" every time it opens. It now only listens to the system sound when macOS has already allowed it, and asks at most once, when you turn the visualizer on or pick system sound in Milkdrop settings. Without the permission the visualizer uses a generic beat. The Minapp menu shows "Visualizer: allow Minapp to hear the music…" with the steps (switch Minapp on under Screen & System Audio Recording, remove any old duplicate Minapp line, then reopen).
 
 ## 1.9.72
 - Milkdrop for gigs. MENU > "Milkdrop settings…" opens a panel under the player. Click a line to change it (right-click or the mouse wheel goes back): what to LISTEN TO (AUTO, the WHOLE COMPUTER, so Rekordbox or any app moves the visuals, or ONE AUDIO INPUT such as a mixer, a controller's input or a virtual cable), SENSITIVITY, how often a NEW LOOK comes, RANDOM or IN ORDER, BLEND time (0 = hard cut), CHANGE ON A BEAT (switches on the next strong beat, like a drop), only your FAVOURITES, FRAME RATE, SHARPNESS, the look's name on screen, which SCREEN the output goes to and FULL SCREEN or WINDOW. The top line shows what Minapp hears.
