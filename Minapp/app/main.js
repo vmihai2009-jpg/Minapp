@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, dialog, screen, clipboard, session, desktopCapturer, shell, globalShortcut, Notification } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, dialog, screen, clipboard, session, desktopCapturer, shell, globalShortcut, Notification, systemPreferences } = require('electron');
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -391,7 +391,7 @@ ipcMain.handle('pin:get', () => pinned);
 const EQ_HZ = [60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000];
 const dbOf = (v) => (Number(v) / 100) * 24 - 12;
 let eqOn = false, eqPref = 'apo', eqState = null;
-let vizOn = true, capMode = null, vizFailed = false;
+let vizOn = true, capMode = null, vizFailed = false, vizFailedAt = 0;
 
 function apoDir() {
   if (!isWin) return null;
@@ -492,6 +492,61 @@ function installCaptureHandler() {
   });
 }
 
+
+// ---------- Milkdrop settings, the output window and the audio input ----------
+// The settings live in config.json under "milk". The renderer owns the panel and the visuals; this side stores the
+// settings, lists the screens, and creates the visuals output window (a pop-up of the player window, so the visuals can
+// read the same audio analyser; see milkdrop-live.js).
+let visualsWin = null, pendingOut = { display: 'auto', full: true };
+ipcMain.handle('milk:get', () => milkCfg());
+ipcMain.handle('milk:set', (_e, patch) => {
+  const before = milkCfg();
+  const clean = {};
+  for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
+  const next = { ...before, ...clean };
+  writeCfg({ milk: next });
+  if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; applyAudio(); }
+  return next;
+});
+function screensList() {
+  const prim = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d, i) => ({ id: d.id, n: i + 1, w: d.size.width, h: d.size.height, primary: d.id === prim }));
+}
+ipcMain.handle('milk:displays', () => screensList());
+function pickDisplay(want) {
+  const all = screen.getAllDisplays();
+  const hit = all.find((d) => d.id === want);
+  if (hit) return hit;
+  // auto: a screen other than the one the player is on (a projector or second monitor), else the player's own
+  const here = win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  return all.find((d) => d.id !== here.id) || here;
+}
+ipcMain.handle('milk:out-prepare', (_e, p) => { pendingOut = { display: p && p.display, full: !(p && p.full === false) }; return true; });
+function visualsFull(on) {
+  if (!visualsWin || visualsWin.isDestroyed()) return;
+  try { if (isMac) visualsWin.setSimpleFullScreen(on); else visualsWin.setFullScreen(on); } catch (e) { log('visuals fullscreen failed: ' + e.message); }
+}
+ipcMain.on('milk:out-full', () => {
+  if (!visualsWin || visualsWin.isDestroyed()) return;
+  const on = isMac ? visualsWin.isSimpleFullScreen() : visualsWin.isFullScreen();
+  visualsFull(!on);
+});
+ipcMain.on('milk:out-close', () => { if (visualsWin && !visualsWin.isDestroyed()) visualsWin.close(); });
+// Windows and Chromium slow a window down while it is hidden or covered; the visuals at a gig must never be
+ipcMain.on('milk:throttle', (_e, on) => { try { if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!on); } catch {} });
+ipcMain.handle('milk:mic', async () => {
+  if (!isMac) return true;
+  try { return await systemPreferences.askForMediaAccess('microphone'); } catch { return false; }
+});
+function milkWindowOpenOptions() {
+  const d = pickDisplay(pendingOut.display), b = d.bounds;
+  const base = { title: 'Minapp visuals', backgroundColor: '#000000', transparent: false, hasShadow: false, autoHideMenuBar: true, show: true,
+    icon: path.join(__dirname, isWin ? 'icon.ico' : 'icon.png'), webPreferences: { backgroundThrottling: false, contextIsolation: true } };
+  if (pendingOut.full) return { ...base, x: b.x, y: b.y, width: b.width, height: b.height, frame: false, resizable: false };
+  return { ...base, x: b.x + Math.round((b.width - 960) / 2), y: b.y + Math.round((b.height - 540) / 2), width: 960, height: 540, frame: true, resizable: true };
+}
+function milkSend(cmd) { if (win && !win.isDestroyed()) win.webContents.send('milk:cmd', cmd); }
+
 async function runCapture(mode) {
   if (!win || win.isDestroyed()) return null;
   capMode = mode;
@@ -499,11 +554,20 @@ async function runCapture(mode) {
   return win.webContents.executeJavaScript(`window.__audioApply ? window.__audioApply(${JSON.stringify(mode)}) : 'not ready'`, true);
 }
 
+// Milkdrop settings (menu > Milkdrop settings): what the visuals listen to. 'auto' follows the music source as before;
+// 'system' always listens to everything the computer plays (Rekordbox or any other app); 'device' listens to one audio
+// input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
+const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
 function desiredMode() {
-  const src = isPlayerSrc() ? 'youtube' : 'system';
+  const mc = milkCfg();
+  const dev = mc.input === 'device' && mc.device ? mc.device : '';
+  const src = dev ? 'device' : mc.input === 'system' ? 'system' : isPlayerSrc() ? 'youtube' : 'system';
+  const playerSrc = isPlayerSrc() ? 'youtube' : 'system';
+  if (vizFailed && dev && Date.now() - vizFailedAt > 20000) vizFailed = false; // a unplugged input is tried again every 20 s
   let mode = null;
-  if (eqOn && (src === 'youtube' || eqPref === 'capture')) mode = { kind: 'eq', src };
-  else if (vizOn && !vizFailed) mode = { kind: 'viz', src };
+  if (eqOn && (playerSrc === 'youtube' || eqPref === 'capture')) mode = { kind: 'eq', src: playerSrc };
+  else if (vizOn && !vizFailed) mode = dev ? { kind: 'viz', src, device: dev } : { kind: 'viz', src };
   if (mode && mode.src === 'youtube' && !playerWin()) mode = null;
   if (mode && mode.src === 'system' && !isWin && !(isMac && mode.kind === 'viz')) mode = null; // on a Mac only the listen-only visualizer capture, never the mute-and-replay equalizer
   return mode;
@@ -519,7 +583,7 @@ async function capWatchdog() {
   let cur = null;
   try { cur = await win.webContents.executeJavaScript('window.__audioState ? window.__audioState() : null'); } catch { return; }
   if (cur === want.kind) { capRetries = 0; return; }
-  if (capRetries >= 6) return; // give up for now (retried again after a source change or restart)
+  if (capRetries >= 6 && !want.device) return; // give up for now (an audio input keeps being tried) (retried again after a source change or restart)
   capRetries++;
   log(`audio capture is ${cur || 'off'}, expected ${want.kind}: restarting (attempt ${capRetries})`);
   capBusy = true; vizFailed = false;
@@ -538,7 +602,7 @@ async function applyAudio() {
     if (mode && mode.kind === 'eq') {
       eqOn = false;
       dialog.showMessageBox(win, { type: 'warning', message: 'Could not start the equalizer sound', detail: why });
-    } else vizFailed = true; // the visualizer is a nicety: stay quiet, retry only after a restart
+    } else { vizFailed = true; vizFailedAt = Date.now(); } // the visualizer is a nicety: stay quiet, retry only after a restart (an audio input: every 20 s)
     capMode = null;
   }
   writeCfg({ eq: eqOn, eqPref });
@@ -2909,6 +2973,9 @@ function registerHotkeys() {
     'Control+Alt+Up': () => toggleVisible(),
     'Control+Alt+L': () => { if (source === 'spotify') toggleLike(); }, // like / unlike the playing song
     'Control+Alt+I': () => { if (win && !win.isDestroyed()) win.webContents.send('info:options', {}); }, // lyrics / artist panel
+    'Control+Alt+Shift+Right': () => milkSend('next'), // Milkdrop: next / previous look, blackout (they work while another app, such as Rekordbox, is in front)
+    'Control+Alt+Shift+Left': () => milkSend('prev'),
+    'Control+Alt+Shift+B': () => milkSend('black'),
     'Control+Alt+PageUp': () => { if (source === 'youtube') setYtHidden(!readCfg().ytHidden); },
   };
   for (const [k, fn] of Object.entries(keys)) {
@@ -3015,6 +3082,8 @@ function menuItems() {
     { label: 'Playlist window', click: send('playlist') },
     { label: 'Equalizer window', click: send('equalizer') },
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
+    { label: 'Milkdrop settings…', click: () => milkSend('panel') },
+    { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
     { label: 'Album picture', submenu: [
@@ -3172,7 +3241,21 @@ app.whenReady().then(() => {
   restorePos(cfg.pos);
   // dropping a file on the window must never navigate away from the player
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'minapp-visuals' && url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: milkWindowOpenOptions() };
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('did-create-window', (w, details) => {
+    if (details.frameName !== 'minapp-visuals') return;
+    visualsWin = w;
+    w.setMenuBarVisibility(false);
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.on('closed', () => { if (visualsWin === w) visualsWin = null; });
+    if (pendingOut.full) visualsFull(true);
+    log('visuals window opened (' + (pendingOut.full ? 'fullscreen' : 'window') + ')');
+  });
   win.webContents.on('render-process-gone', (_e, d) => { log('renderer gone: ' + d.reason); if (d.reason !== 'clean-exit') win.webContents.reload(); });
   installCaptureHandler();
   setInterval(capWatchdog, 8000);

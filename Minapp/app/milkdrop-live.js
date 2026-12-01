@@ -1,0 +1,423 @@
+// Milkdrop for live use (gigs): a settings panel, the look-after of the presets, and an output window for a second screen.
+//
+// What it adds on top of Webamp's own Milkdrop window:
+//  - the visuals follow whatever sound the computer is playing (Rekordbox, a DJ controller, any app), also when Minapp
+//    itself is idle; the audio part (listening to the whole computer or to one input) is done by the capture in
+//    renderer.js / main.js, this file only chooses what to listen to and shows what is heard
+//  - choose how long a look stays, how it blends into the next, random or in order, change on a strong beat,
+//    favourites and "never again", how sensitive it is, frame rate and quality
+//  - an output window that can go full screen on a projector or second monitor (it is a pop-up of the player window, so
+//    it reads the very same audio analyser and the same list of looks; nothing is captured twice)
+// Ideas borrowed (and renamed in plain words): projectM's preset duration, soft/hard cut and beat sensitivity, Butterchurn's
+// blend time and render size, and the VJ-tool habits of an audio-input choice, a gain knob, blackout and a hold button.
+import { setText, textBg } from './download-bar.js';
+
+export const MILK_DEFAULTS = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false,
+  pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+
+const CYCLES = [0, 8, 15, 20, 30, 45, 60, 90, 120, 300];
+const BLENDS = [0, 1, 2.7, 4, 6, 10];
+const SENS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+const QUAL = [0.5, 0.75, 1];
+const W = 275, PAD = 7, ROW = 9, VAL = 132; // panel width, left padding, row height, left edge of the value column
+
+// the next (or previous) entry of a list; a value that is not in the list counts as its nearest entry
+function stepOf(list, cur, dir) {
+  let best = 0;
+  list.forEach((v, i) => { if (typeof v === 'number' ? Math.abs(v - cur) < Math.abs(list[best] - cur) : v === cur) best = i; });
+  return list[(best + (dir < 0 ? -1 : 1) + list.length) % list.length];
+}
+const plain = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[“”«»]/g, '"').replace(/[‘’´`]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim().toUpperCase();
+const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '.' : t);
+
+export async function initMilkLive(webamp, api, media) {
+  let S = { ...MILK_DEFAULTS };
+  try { S = { ...MILK_DEFAULTS, ...((await api.milkGet()) || {}) }; } catch (e) { api.log('milk settings read failed: ' + e.message); }
+  const store = webamp.store;
+  const mk = () => store.getState().milkdrop;
+  let saveT = null;
+  const save = (patch) => {
+    Object.assign(S, patch);
+    clearTimeout(saveT);
+    saveT = setTimeout(() => { api.milkSet(S).catch(() => {}); }, 250);
+  };
+  const applyPerf = () => { window.__milkFps = S.fps; if (window.__setVizSens) window.__setVizSens(S.sens); else window.__vizSens = S.sens; };
+  applyPerf();
+
+  // ----- the in-app Milkdrop window: Webamp's own 15 s cycling is switched off, this file cycles instead -----
+  try { if (mk().cycling) store.dispatch({ type: 'TOGGLE_PRESET_CYCLING' }); } catch {}
+  let blendNow = S.blendSec, inApp = null, selfSelect = false;
+  const wrapButterchurn = () => {
+    const bc = mk().butterchurn;
+    if (!bc || bc.__minappWrapped) return !!bc;
+    try {
+      const orig = bc.createVisualizer.bind(bc);
+      bc.createVisualizer = (...a) => {
+        const v = orig(...a);
+        inApp = v;
+        const lp = v.loadPreset.bind(v);
+        v.loadPreset = (p, t) => lp(p, t > 0 ? blendNow : 0); // Webamp asks for 2.7 s; the setting decides
+        return v;
+      };
+      bc.__minappWrapped = true;
+    } catch (e) { api.log('milkdrop blend hook unavailable: ' + e.message); }
+    return true;
+  };
+  const wrapT = setInterval(() => { if (wrapButterchurn()) clearInterval(wrapT); }, 300);
+
+  // ----- the looks (presets) -----
+  const presets = () => mk().presets || [];
+  const nameOf = (i) => (presets()[i] ? presets()[i].name : '');
+  async function jsonOf(i) {
+    const p = presets()[i];
+    if (!p) return null;
+    if (p.type === 'RESOLVED') return p.preset;
+    const json = await p.getPreset();
+    store.dispatch({ type: 'RESOLVE_PRESET_AT_INDEX', index: i, json });
+    return json;
+  }
+  const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
+  function pool() {
+    const all = presets().map((p, i) => i), b = banned(), l = loved();
+    let ok = all.filter((i) => !b.has(nameOf(i)));
+    if (S.pool === 'loved') { const only = ok.filter((i) => l.has(nameOf(i))); if (only.length) ok = only; }
+    return ok.length ? ok : all;
+  }
+  let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0;
+  async function go(i, cut, back) {
+    if (i == null || !presets()[i]) return;
+    const ticket = ++goT;
+    let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + e.message); return; }
+    if (!json || ticket !== goT) return;
+    if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
+    cur = i; lastChange = Date.now();
+    blendNow = cut ? 0 : S.blendSec;
+    selfSelect = true;
+    try { store.dispatch({ type: 'SELECT_PRESET_AT_INDEX', index: i, transitionType: cut ? 0 : 1 }); } finally { selfSelect = false; }
+    if (out && out.viz) {
+      try { out.viz.loadPreset(json, blendNow); if (S.names) out.viz.launchSongTitleAnim(nameOf(i)); } catch (e) { api.log('output window look failed: ' + e.message); }
+    }
+    paint();
+  }
+  function next(cut) {
+    const p = pool();
+    if (!p.length) return;
+    let i;
+    if (S.order === 'order') { const at = p.indexOf(cur); i = p[(at + 1) % p.length]; }
+    else { const recent = new Set(hist.slice(-Math.min(8, p.length - 1)).concat([cur])); const fresh = p.filter((x) => !recent.has(x)); const from = fresh.length ? fresh : p; i = from[Math.floor(Math.random() * from.length)]; }
+    return go(i, cut);
+  }
+  function prev() { const i = hist.pop(); if (i != null) return go(i, false, true); }
+  // a look picked in Webamp's own window (its preset list): the output window follows it
+  let lastIdx = null;
+  store.subscribe(() => {
+    let idx; try { idx = mk().currentPresetIndex; } catch { return; }
+    if (idx === lastIdx) return;
+    lastIdx = idx;
+    if (!selfSelect && idx != null && idx !== cur) { if (cur != null) hist.push(cur); cur = idx; lastChange = Date.now(); blendNow = S.blendSec; jsonOf(idx).then((j) => { if (out && out.viz && j) { try { out.viz.loadPreset(j, S.blendSec); } catch {} } }).catch(() => {}); paint(); }
+  });
+  const firstLook = setInterval(() => { // the first look once the list has loaded
+    if (!presets().length) return;
+    clearInterval(firstLook);
+    const c = mk().currentPresetIndex;
+    if (c != null) { cur = c; lastIdx = c; } else next(true);
+  }, 400);
+
+  // ----- what is heard: level, beat, sound present -----
+  let tbuf = null, fbuf = null, level = 0, bassAvg = 0.2, lastBeat = 0, lastSound = 0, soundNow = false;
+  function listen() {
+    const a = media._analyser;
+    if (!a) return;
+    if (!tbuf || tbuf.length !== a.fftSize) tbuf = new Uint8Array(a.fftSize);
+    if (!fbuf || fbuf.length !== a.frequencyBinCount) fbuf = new Uint8Array(a.frequencyBinCount);
+    a.getByteTimeDomainData(tbuf); a.getByteFrequencyData(fbuf);
+    let sum = 0; for (let i = 0; i < tbuf.length; i += 2) { const x = (tbuf[i] - 128) / 128; sum += x * x; }
+    level = Math.sqrt(sum / (tbuf.length / 2));
+    const now = performance.now();
+    if (level > 0.004) { lastSound = now; }
+    soundNow = now - lastSound < 1500;
+    let bass = 0; for (let i = 1; i <= 6; i++) bass += fbuf[i]; bass /= 6 * 255;
+    const beat = bass > 0.45 && bass > bassAvg * 1.3 && now - lastBeat > 280;
+    bassAvg += (bass - bassAvg) * 0.04;
+    if (beat) lastBeat = now;
+    return beat;
+  }
+
+  // the clock of the looks: change after the set time; with "cut on beat", on the first strong beat after it
+  function clockTick(beat) {
+    if (held || !S.cycleSec || !presets().length) return;
+    const wantOut = out && out.viz, wantIn = milkOpen();
+    if (!wantOut && !wantIn) return;
+    const age = (Date.now() - lastChange) / 1000;
+    if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec * 2) next(!!beat); }
+    else if (age >= S.cycleSec) next(false);
+  }
+
+  // Webamp only draws Milkdrop while its player "plays". When another app (Rekordbox) makes the sound and Minapp itself is
+  // idle, the window is kept running for as long as sound is heard (renderer.js asks holding() before it pauses).
+  let hold = false;
+  const milkOpen = () => { try { const m = store.getState().windows.genWindows.milkdrop; return !!(m && m.open); } catch { return false; } };
+  function keepAlive() {
+    const status = webamp.getMediaStatus();
+    if (S.live && milkOpen() && soundNow && status !== 'PLAYING') { hold = true; store.dispatch({ type: 'IS_PLAYING' }); }
+    else if (hold && (!S.live || !milkOpen() || performance.now() - lastSound > 6000)) { hold = false; if (webamp.getMediaStatus() === 'PLAYING') webamp.pause(); }
+  }
+  window.__milk = { holding: () => hold };
+
+  // ----- the output window -----
+  let out = null, black = false;
+  const outOpen = () => !!(out && out.win && !out.win.closed);
+  function buildViz() {
+    const w = out.win, d = w.document, bc = mk().butterchurn;
+    if (!bc) throw new Error('Milkdrop is still loading');
+    if (out.viz) { try { out.viz.disconnectAudio(media._analyser); } catch {} }
+    if (out.canvas) out.canvas.remove();
+    const cv = d.createElement('canvas');
+    cv.style.cssText = `position:fixed;left:0;top:0;width:100vw;height:100vh;display:block;transition:opacity .7s;opacity:${black ? 0 : 1}`;
+    d.body.appendChild(cv);
+    const [pw, ph] = outSize();
+    cv.width = pw; cv.height = ph;
+    const viz = bc.createVisualizer(media._context, cv, { width: pw, height: ph, meshWidth: 48, meshHeight: 36, pixelRatio: 1, textureRatio: 1, onlyUseWASM: true });
+    out.size = pw + 'x' + ph;
+    viz.connectAudio(media._analyser);
+    out.canvas = cv; out.viz = viz;
+    if (cur != null) jsonOf(cur).then((j) => { if (j && out && out.viz === viz) viz.loadPreset(j, 0); }).catch(() => {});
+  }
+  // the drawing size in real screen pixels (times SHARPNESS); the canvas is stretched over the whole window
+  const outSize = () => { const w = out.win, r = (w.devicePixelRatio || 1) * S.quality; return [Math.max(64, Math.round((w.innerWidth || 960) * r)), Math.max(36, Math.round((w.innerHeight || 540) * r))]; };
+  function fitOut() {
+    if (!out || !out.viz) return;
+    const [pw, ph] = outSize(), k = pw + 'x' + ph;
+    if (k !== out.size) { out.size = k; try { out.canvas.width = pw; out.canvas.height = ph; out.viz.setRendererSize(pw, ph); } catch {} }
+  }
+  async function openOut() {
+    if (outOpen()) { try { out.win.focus(); } catch {} return; }
+    await api.milkOutPrepare({ display: S.display, full: S.full });
+    const w = window.open('about:blank', 'minapp-visuals');
+    if (!w) { flash('COULD NOT OPEN THE WINDOW'); return; }
+    out = { win: w, viz: null, canvas: null, last: 0, raf: 0, frames: 0, size: '' };
+    const d = w.document;
+    d.title = 'Minapp visuals';
+    d.body.style.cssText = 'margin:0;background:#000;overflow:hidden;cursor:none';
+    api.milkThrottle(true);
+    try { buildViz(); } catch (e) { flash('MILKDROP IS NOT READY YET'); try { w.close(); } catch {} out = null; api.milkThrottle(false); return; }
+    let hide = 0;
+    const showCursor = () => { d.body.style.cursor = 'default'; clearTimeout(hide); hide = w.setTimeout(() => { d.body.style.cursor = 'none'; }, 2000); };
+    w.addEventListener('mousemove', showCursor);
+    w.addEventListener('dblclick', () => api.milkOutFull());
+    w.addEventListener('resize', fitOut);
+    w.addEventListener('keydown', (e) => {
+      const k = e.key;
+      if (k === ' ' || k === 'ArrowRight') next(false);
+      else if (k === 'Backspace' || k === 'ArrowLeft') prev();
+      else if (k === 'Escape') api.milkOutClose();
+      else if (/^[fF]$/.test(k)) api.milkOutFull();
+      else if (/^[bB]$/.test(k)) toggleBlack();
+      else if (/^[hH]$/.test(k)) toggleHold();
+      else if (/^[lL]$/.test(k)) love();
+      else if (/^[xX]$/.test(k)) skipForever();
+      else if (/^[nN]$/.test(k)) { save({ names: !S.names }); if (S.names && out.viz) try { out.viz.launchSongTitleAnim(nameOf(cur)); } catch {} }
+      e.preventDefault();
+    });
+    const closed = () => { if (!out) return; try { out.viz && out.viz.disconnectAudio(media._analyser); } catch {} out = null; api.milkThrottle(false); paint(); };
+    w.addEventListener('pagehide', closed);
+    const loop = (ts) => {
+      if (!out || out.win !== w || w.closed) { closed(); return; }
+      out.raf = w.requestAnimationFrame(loop);
+      const gap = S.fps >= 60 ? 0 : 1000 / S.fps - 2;
+      if (gap && ts - out.last < gap) return;
+      out.last = ts;
+      if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
+      if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
+      try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
+    };
+    out.raf = w.requestAnimationFrame(loop);
+    if (S.names && cur != null) setTimeout(() => { try { out.viz.launchSongTitleAnim(nameOf(cur)); } catch {} }, 600);
+    paint();
+  }
+  const closeOut = () => { if (outOpen()) api.milkOutClose(); };
+  let blackAt = 0;
+  function toggleBlack() { black = !black; blackAt = performance.now(); if (out && out.canvas) out.canvas.style.opacity = black ? '0' : '1'; paint(); }
+  function toggleHold() { held = !held; lastChange = Date.now(); paint(); }
+  function love() {
+    const n = nameOf(cur); if (!n) return;
+    const l = new Set(S.loved); if (l.has(n)) l.delete(n); else l.add(n);
+    save({ loved: [...l] }); flash(l.has(n) ? 'LOVED' : 'NOT A FAVOURITE ANY MORE');
+  }
+  function skipForever() {
+    const n = nameOf(cur); if (!n) return;
+    save({ banned: [...new Set(S.banned.concat([n]))], loved: S.loved.filter((x) => x !== n) });
+    flash('NEVER SHOWN AGAIN'); next(false);
+  }
+
+  // timers
+  setInterval(() => { const beat = listen(); keepAlive(); clockTick(beat); }, 60);
+
+  // ----- audio inputs -----
+  let devices = [];
+  async function readDevices(ask) {
+    try {
+      let list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      if (ask && list.some((d) => !d.label)) { // names only show once the computer has allowed listening
+        try { if (api.milkMic) await api.milkMic(); const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach((t) => t.stop()); } catch {}
+        list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      }
+      devices = list.map((d) => ({ id: d.deviceId, name: d.label || 'INPUT ' + d.deviceId.slice(0, 6) }));
+    } catch { devices = []; }
+  }
+  try { navigator.mediaDevices.addEventListener('devicechange', () => readDevices(false)); } catch {}
+
+  // ----- the settings panel -----
+  let panel = null, els = [], extra = {}, flashText = '', flashUntil = 0, screens = [], timer = null;
+  const flash = (t) => { flashText = t; flashUntil = Date.now() + 2500; paint(); };
+  const onOff = (b) => (b ? 'ON' : 'OFF');
+  const rowsDef = () => [
+    { k: 'input', label: 'LISTEN TO', tip: 'AUTO: the music Minapp plays. WHOLE COMPUTER: everything the computer plays (Rekordbox or any other app). AN INPUT: one audio input (mixer, controller, virtual cable).',
+      get: () => ({ auto: 'AUTO', system: 'WHOLE COMPUTER', device: 'ONE AUDIO INPUT' }[S.input]), step: (d) => { const v = stepOf(['auto', 'system', 'device'], S.input, d); save({ input: v }); api.milkSet(S).catch(() => {}); if (v === 'device') readDevices(true).then(() => { if (!S.device && devices[0]) setDevice(devices[0]); paint(); }); } },
+    { k: 'device', label: ' INPUT', show: () => S.input === 'device', tip: 'The audio input to listen to. For a Windows DJ setup with a sound card driver (ASIO), pick the controller or mixer input, or a virtual cable.',
+      get: () => S.deviceName || (devices.length ? 'NONE CHOSEN' : 'NO INPUTS FOUND'), step: (d) => { if (!devices.length) { readDevices(true).then(paint); return; } const at = devices.findIndex((x) => x.id === S.device); setDevice(devices[(at + (d < 0 ? -1 : 1) + devices.length) % devices.length]); } },
+    { k: 'sens', label: 'SENSITIVITY', tip: 'Lifts a quiet signal or calms a hot one before Milkdrop hears it.', get: () => S.sens + 'X', step: (d) => { save({ sens: stepOf(SENS, S.sens, d) }); applyPerf(); } },
+    { k: 'cycle', label: 'NEW LOOK EVERY', tip: 'How long a look stays on screen. HOLD keeps the same look until you change it.', get: () => (S.cycleSec ? S.cycleSec + ' SECONDS' : 'HOLD'), step: (d) => { save({ cycleSec: stepOf(CYCLES, S.cycleSec, d) }); lastChange = Date.now(); } },
+    { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
+    { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
+    { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
+    { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
+    { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
+    { k: 'quality', label: 'SHARPNESS', tip: 'Lower is lighter on the computer (useful on a 4K projector).', get: () => Math.round(S.quality * 100) + '%', step: (d) => { save({ quality: stepOf(QUAL, S.quality, d) }); if (outOpen()) { try { buildViz(); } catch {} } } },
+    { k: 'names', label: 'LOOK NAME ON SCREEN', tip: 'Shows the name of each look for a moment when it changes.', get: () => onOff(S.names), step: () => save({ names: !S.names }) },
+    { k: 'screen', label: 'OUTPUT SCREEN', tip: 'Which screen the output window opens on. AUTO is a second screen if there is one.', get: () => (S.display === 'auto' ? 'AUTO' : 'SCREEN ' + ((screens.find((s) => s.id === S.display) || {}).n || '?')), step: (d) => { const ids = ['auto'].concat(screens.map((s) => s.id)); save({ display: stepOf(ids, S.display, d) }); } },
+    { k: 'full', label: 'OUTPUT SHOWS AS', tip: 'Full screen, or a normal window you can move around.', get: () => (S.full ? 'FULL SCREEN' : 'WINDOW'), step: () => save({ full: !S.full }) },
+    { k: 'live', label: 'KEEP GOING IDLE', tip: 'Keeps Milkdrop moving while any app makes sound, even if Minapp plays nothing.', get: () => onOff(S.live), step: () => save({ live: !S.live }) },
+  ];
+  function setDevice(d) { if (!d) return; save({ device: d.id, deviceName: plain(d.name) }); api.milkSet(S).catch(() => {}); }
+
+  const stateLine = () => {
+    const info = window.__audioInfo ? window.__audioInfo() : {};
+    const bars = 'I'.repeat(Math.min(14, Math.round(Math.sqrt(level) * 26)));
+    const from = info.src === 'device' ? 'AN INPUT' : info.src === 'youtube' ? 'MINAPP ONLY' : 'WHOLE COMPUTER';
+    if (!info.kind && !info.fake && soundNow) return 'HEARING ' + bars;
+    if (!info.kind && !info.fake) return S.input === 'device' && !S.device ? 'CHOOSE AN INPUT BELOW' : 'NOT LISTENING YET';
+    if (info.fake && !soundNow) return 'NO SOUND: MAKING UP A BEAT';
+    if (!soundNow) return 'LISTENING TO ' + from + ': SILENT';
+    return (info.fake ? 'FAKE BEAT ' : 'HEARING ') + bars;
+  };
+  const buttons = () => [
+    [['out', outOpen() ? 'CLOSE OUTPUT' : 'OPEN OUTPUT', () => (outOpen() ? closeOut() : openOut()), 'Open or close the full screen output window (Ctrl or Cmd + Shift + V)'],
+     ['next', 'NEXT', () => next(false), 'Next look (Ctrl+Alt+Shift+Right works from any app)'],
+     ['prev', 'BACK', () => prev(), 'Previous look (Ctrl+Alt+Shift+Left)']],
+    [['love', loved().has(nameOf(cur)) ? 'LOVED' : 'LOVE', love, 'Mark this look as a favourite'],
+     ['skip', 'NEVER', skipForever, 'Never show this look again'],
+     ['hold', held ? 'HOLDING' : 'HOLD', toggleHold, 'Keep this look on screen'],
+     ['black', black ? 'BLACKED' : 'BLACKOUT', toggleBlack, 'Fade the output to black and back (Ctrl+Alt+Shift+B)']],
+  ];
+
+  function build() {
+    if (panel) panel.remove();
+    const st = (() => { try { return store.getState().display.skinPlaylistStyle || {}; } catch { return {}; } })();
+    const bg = textBg(st.normalbg || '#000'), hi = st.current || '#fff';
+    panel = document.createElement('div');
+    panel.id = 'milk-panel';
+    panel.style.cssText = `position:fixed;width:${W}px;box-sizing:border-box;z-index:56;background:${bg};` +
+      'border:1px solid;border-color:rgba(255,255,255,.35) rgba(0,0,0,.6) rgba(0,0,0,.6) rgba(255,255,255,.35);' +
+      `box-shadow:inset 0 0 0 1px ${bg},inset 0 0 0 2px rgba(0,0,0,.45);user-select:none;`;
+    panel.addEventListener('mousedown', (e) => e.stopPropagation());
+    panel.addEventListener('contextmenu', (e) => e.preventDefault());
+    els = [];
+    const mkEl = (cls, css) => { const d = document.createElement('div'); d.style.cssText = `position:absolute;white-space:nowrap;height:6px;${css}`; d.className = cls; panel.appendChild(d); return d; };
+    extra = {
+      title: mkEl('t', `left:${PAD}px;top:7px;filter:brightness(1.35)`),
+      close: mkEl('x', `right:${PAD}px;top:7px;cursor:pointer`),
+      rule: (() => { const r = document.createElement('div'); r.style.cssText = `position:absolute;left:${PAD}px;right:${PAD}px;top:17px;height:1px;background:${hi};opacity:.45`; panel.appendChild(r); return r; })(),
+      state: mkEl('s', `left:${PAD}px;top:23px`),
+      now: mkEl('n', `left:${PAD}px;top:32px;opacity:.8`),
+    };
+    extra.close.title = 'Close'; extra.close.addEventListener('click', closePanel);
+    setText(extra.title, 'MILKDROP SETTINGS'); setText(extra.close, 'X');
+    panel.__rows = [];
+    (document.getElementById('webamp') || document.body).appendChild(panel);
+    if (!timer) timer = setInterval(() => { if (panel) { place(); paint(); } }, 200);
+    layout(); place();
+  }
+  const rowElems = [];
+  function layout() {
+    rowElems.forEach((r) => { r.l.remove(); r.v.remove(); }); rowElems.length = 0;
+    panel.querySelectorAll('[data-btn]').forEach((b) => b.remove());
+    let top = 45;
+    for (const def of rowsDef()) {
+      if (def.show && !def.show()) continue;
+      const l = document.createElement('div'), v = document.createElement('div');
+      l.style.cssText = v.style.cssText = `position:absolute;white-space:nowrap;height:6px;cursor:pointer;top:${top}px;`;
+      l.style.left = PAD + 'px'; v.style.left = VAL + 'px';
+      const hit = document.createElement('div'); // a wide invisible strip so the whole row is one click target
+      hit.style.cssText = `position:absolute;left:2px;right:2px;top:${top - 1}px;height:${ROW}px;cursor:pointer`;
+      hit.title = def.tip;
+      hit.addEventListener('mouseenter', () => { l.style.filter = v.style.filter = 'brightness(1.5)'; });
+      hit.addEventListener('mouseleave', () => { l.style.filter = v.style.filter = ''; });
+      hit.addEventListener('click', () => { def.step(1); refresh(); });
+      hit.addEventListener('contextmenu', (e) => { e.preventDefault(); def.step(-1); refresh(); });
+      hit.addEventListener('wheel', (e) => { e.preventDefault(); def.step(e.deltaY > 0 ? 1 : -1); refresh(); }, { passive: false });
+      panel.appendChild(l); panel.appendChild(v); panel.appendChild(hit);
+      setText(l, def.label);
+      rowElems.push({ def, l, v, hit });
+      top += ROW;
+    }
+    top += 4;
+    const btnRows = buttons();
+    btnRows.forEach((row, ri) => {
+      let x = PAD;
+      row.forEach(([id, label, fn, tip]) => {
+        const b = document.createElement('div');
+        b.dataset.btn = id; b.title = tip;
+        b.style.cssText = `position:absolute;top:${top}px;left:${x}px;height:6px;white-space:nowrap;cursor:pointer;`;
+        const t = '[' + label + ']';
+        setText(b, t);
+        b.addEventListener('mouseenter', () => { b.style.filter = 'brightness(1.5)'; });
+        b.addEventListener('mouseleave', () => { b.style.filter = ''; });
+        b.addEventListener('click', () => { fn(); refresh(); });
+        panel.appendChild(b);
+        x += t.length * 5 + 8;
+      });
+      top += ROW + 2;
+    });
+    panel.style.height = top + 6 + 'px';
+    panel.__sig = rowsDef().filter((d) => !d.show || d.show()).map((d) => d.k).join();
+  }
+  const refresh = () => { if (!panel) return; const sig = rowsDef().filter((d) => !d.show || d.show()).map((d) => d.k).join(); if (sig !== panel.__sig) layout(); paint(); };
+  function paint() {
+    if (!panel) return;
+    for (const r of rowElems) setText(r.v, clip(r.def.get(), 28));
+    setText(extra.state, flashText && Date.now() < flashUntil ? flashText : stateLine());
+    setText(extra.now, clip('NOW: ' + (plain(nameOf(cur)) || '...'), 52));
+    panel.querySelectorAll('[data-btn]').forEach((b) => {
+      const row = buttons().flat().find((x) => x[0] === b.dataset.btn);
+      if (row) setText(b, '[' + row[1] + ']');
+    });
+  }
+  function place() {
+    if (!panel) return;
+    let left = 0, bottom = 0;
+    for (const sel of ['#main-window', '#equalizer-window', '#playlist-window', '#dl-panel']) {
+      const el = document.querySelector(sel); if (!el || (el.style && el.style.display === 'none')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) { bottom = Math.max(bottom, r.bottom); if (sel === '#main-window') left = r.left; }
+    }
+    panel.style.left = Math.round(left) + 'px'; panel.style.top = Math.round(bottom) + 'px';
+  }
+  function closePanel() { if (panel) { panel.remove(); panel = null; } clearInterval(timer); timer = null; }
+  async function openPanel() {
+    if (panel) return closePanel();
+    try { S = { ...S, ...((await api.milkGet()) || {}), loved: S.loved, banned: S.banned }; } catch {}
+    try { screens = await api.milkDisplays(); } catch { screens = []; }
+    readDevices(S.input === 'device').then(() => { if (panel) refresh(); });
+    build(); paint();
+  }
+
+  api.onMilkCmd((c) => {
+    if (c === 'panel') openPanel();
+    else if (c === 'out') (outOpen() ? closeOut() : openOut());
+    else if (c === 'next') next(false);
+    else if (c === 'prev') prev();
+    else if (c === 'black') toggleBlack();
+  });
+  window.__milkLive = { open: openPanel, next, prev, media, state: () => ({ wrapped: !!(mk().butterchurn && mk().butterchurn.__minappWrapped), inApp: !!inApp, cur, name: nameOf(cur), level, soundNow, hold, held, black, out: outOpen(), S }) };
+}

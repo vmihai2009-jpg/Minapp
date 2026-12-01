@@ -57,7 +57,10 @@
     }
   }
   {
-    const minGap = () => (milkOpen && !isMacUi ? 0 : 30); // ms between admitted frames (30 = about 30 fps)
+    const minGap = () => { // the in-app Milkdrop's frame rate comes from Milkdrop settings (60 / 30); without a choice: full speed on Windows, 30 on a Mac
+      const f = window.__milkFps;
+      return milkOpen ? (f === 60 ? 0 : f === 30 ? 30 : isMacUi ? 30 : 0) : 30;
+    }; // ms between admitted frames (30 = about 30 fps)
     const nativeRaf = window.requestAnimationFrame.bind(window), nativeCaf = window.cancelAnimationFrame.bind(window);
     let nextId = 1, lastAdmit = 0;
     const live = new Map(); // our id -> the native id currently standing in for it
@@ -184,7 +187,7 @@
     if (document.hidden) return;
     restack();
     // only the few top-level boxes are measured (cheap); a full-tree scan every tick made the playlist feel laggy
-    const els = [...document.querySelectorAll('#main-window, #equalizer-window, #playlist-window, #playlist-window-shade, #milkdrop-window, #dl-panel, #whatsnew-panel, #album-tab, #info-tab, #lists-tab')];
+    const els = [...document.querySelectorAll('#main-window, #equalizer-window, #playlist-window, #playlist-window-shade, #milkdrop-window, #dl-panel, #whatsnew-panel, #milk-panel, #album-tab, #info-tab, #lists-tab')];
     for (const c of document.body.children) {
       if (c.id !== 'app' && !['SCRIPT', 'STYLE'].includes(c.tagName)) els.push(c);
     }
@@ -277,6 +280,7 @@
   api.onDownload((on) => document.documentElement.classList.toggle('downloading', !!on));
   import('./whatsnew-panel.js').then((m) => m.initWhatsNew(webamp, api)).catch((e) => api.log('whats new failed: ' + e.message));
   import('./album-tab.js').then((m) => m.initAlbumTab(webamp, api, () => widgetMode)).catch((e) => api.log('album tab failed: ' + e.message));
+  import('./milkdrop-live.js').then((m) => m.initMilkLive(webamp, api, media)).catch((e) => api.log('milkdrop settings failed: ' + e.message));
   import('./update-bulb.js').then((m) => m.initUpdateBulb(api)).catch((e) => api.log('update bulb failed: ' + e.message));
   import('./sleep-clock.js').then((m) => m.initSleepClock(api)).catch((e) => api.log('sleep clock failed: ' + e.message));
   import('./playlist-view.js').then((m) => m.initPlaylistView(webamp, api)).catch((e) => api.log('playlist view failed: ' + e.message));
@@ -304,6 +308,7 @@
     if (!cap) return;
     clearInterval(cap.guard);
     try { cap.src.disconnect(); } catch {}
+    try { cap.gain && cap.gain.disconnect(); } catch {}
     try { cap.tap && media._gainNode.disconnect(cap.tap); } catch {}
     try { cap.stream.getTracks().forEach((t) => t.stop()); } catch {}
     const wasEq = cap.kind === 'eq';
@@ -313,13 +318,17 @@
   }
   async function startCapture(mode) {
     await api.capPrepare(mode);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    let stream;
+    if (mode.src === 'device') { // an audio input chosen in Milkdrop settings (mixer, controller input, virtual cable)
+      if (api.milkMic) await api.milkMic(); // a Mac asks for microphone access once
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: mode.device }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } else stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
     stream.getVideoTracks().forEach((t) => { t.stop(); stream.removeTrack(t); });
     if (!stream.getAudioTracks().length) { stream.getTracks().forEach((t) => t.stop()); throw new Error('No audio was captured.'); }
     const ctx = media._context;
     if (ctx.state !== 'running') await ctx.resume();
     const src = ctx.createMediaStreamSource(stream);
-    let guard = null, tap = null;
+    let guard = null, tap = null, gain = null;
     if (mode.kind === 'eq') {
       api.cmd('volume', 100); // the slider now sets the level of the equalized sound, so the source plays at full
       src.connect(media._staticSource);
@@ -335,13 +344,17 @@
         if (loud >= 6) { stopCapture(); api.eqMessage('The sound was feeding back on itself (a loud squeal), so the equalizer was stopped.'); }
       }, 250);
     } else {
-      src.connect(media._analyser);
+      // listen-only: through a gain stage, so Milkdrop settings > SENSITIVITY can lift a quiet input (or tame a hot one)
+      gain = ctx.createGain(); gain.gain.value = window.__vizSens || 1;
+      src.connect(gain); gain.connect(media._analyser);
     }
     stream.getAudioTracks()[0].addEventListener('ended', () => { if (cap && cap.stream === stream) { stopCapture(); api.capLost('stream ended'); } });
-    cap = { kind: mode.kind, stream, src, tap, guard, quiet: 0 };
+    cap = { kind: mode.kind, stream, src, gain, tap, guard, quiet: 0, mode };
   }
   // called by the main process (with a user gesture, which screen/audio capture requires)
   window.__audioState = () => (cap ? cap.kind : null);
+  window.__audioInfo = () => ({ kind: cap ? cap.kind : null, src: cap && cap.mode ? cap.mode.src : null, fake: !!(synth || (cap && cap.useSynth)) });
+  window.__setVizSens = (v) => { window.__vizSens = v; try { if (cap && cap.gain) cap.gain.gain.value = v; } catch {} };
   window.__audioApply = async (mode) => {
     stopCapture();
     if (!mode) return 'off';
@@ -651,7 +664,7 @@
       const status = webamp.getMediaStatus();
       if (s.status === 'closed' || s.status === 'stopped') {
         if (window.__playlistView) window.__playlistView.setQueue([], null, []);
-        if (status === 'PLAYING') webamp.pause();
+        if (status === 'PLAYING' && !(window.__milk && window.__milk.holding())) webamp.pause();
         return;
       }
       // capturing but hearing nothing for a long while although music plays: the capture went stale, restart it
@@ -716,7 +729,7 @@
       followModes(s);
       const playing = s.status === 'playing';
       if (playing && status !== 'PLAYING') webamp.play();
-      if (!playing && status === 'PLAYING') webamp.pause();
+      if (!playing && status === 'PLAYING' && !(window.__milk && window.__milk.holding())) webamp.pause();
       try {
         const elapsed = webamp.store.getState().media.timeElapsed;
         if (Date.now() > holdUntil && Math.abs(elapsed - s.position) > 2) webamp.seekToTime(s.position);

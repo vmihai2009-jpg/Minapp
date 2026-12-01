@@ -22,7 +22,7 @@ export function skinImage(selector) {
 // every skin. Until both are ready (and for a skin without a main picture) the playlist colour is used.
 const fontBg = { src: '', col: '' };
 const theme = { webamp: null, imgs: null, tone: null, fontKey: '', ready: false, style: null };
-const PANELS = ['#info-tab', '#lists-tab', '#dl-panel', '#whatsnew-panel', '#playlist-picker'];
+const PANELS = ['#info-tab', '#lists-tab', '#dl-panel', '#whatsnew-panel', '#milk-panel', '#playlist-picker'];
 export function textBg(fallback) {
   readFontBg();
   if (theme.ready && theme.tone) return `rgb(${theme.tone.map(Math.round).join(',')})`;
