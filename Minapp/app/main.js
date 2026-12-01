@@ -3225,6 +3225,14 @@ app.whenReady().then(() => {
   if (isMac) {
     log('engine: ' + process.arch + (app.runningUnderARM64Translation ? ' (translated by Rosetta: slow)' : ' (native)') + ', Electron ' + process.versions.electron);
     if (inMacBundle && app.runningUnderARM64Translation && !process.env.SKIN_FAKE) setTimeout(macArm64Switch, 20000);
+    // Mac: the engine is an app too and Spotlight (Cmd+Space) lists it as a second "Minapp". Mark it hidden (a Finder flag only:
+    // the engine's contents, signature and macOS permissions are not touched). Done on every start, it costs nothing.
+    if (inMacBundle && !process.env.SKIN_FAKE) {
+      try {
+        const eb = path.resolve(process.execPath, '..', '..', '..');
+        if (eb.endsWith('.app') && eb.includes(path.join('Application Support', 'Minapp', 'engine'))) execFile('/usr/bin/chflags', ['hidden', eb, path.dirname(eb)], () => {});
+      } catch {}
+    }
     // Mac: the launcher in Applications (a small script) is not replaced by an in-app update, so an old launcher would still
     // rebuild the engine when a new zip is installed. Hand it the current script (it is only a script; the engine and its
     // macOS permissions are not touched).

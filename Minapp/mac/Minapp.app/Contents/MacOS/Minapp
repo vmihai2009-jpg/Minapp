@@ -179,6 +179,10 @@ sync_app_code() {
 sync_app_code
 
 [ -d "$ENGINE" ] || fail "Minapp is not set up correctly. Open it again to retry."
+# The engine is an app too, and Spotlight (Cmd+Space) would list it as a second "Minapp". Marking it hidden keeps it out of
+# Spotlight and Launchpad. It is only a Finder flag: the engine's contents, signature and identity are not touched, so
+# macOS permissions stay as they are, and the engine still starts normally.
+chflags hidden "$ENGINE" "$ENGINE_DIR" 2>/dev/null
 # an engine built before the rename still has the "Electron" program name: rename it now (only when Minapp is not running)
 if [ -f "$ENGINE/Contents/MacOS/Electron" ] && ! pgrep -f "^$ENGINE/Contents/" >/dev/null 2>&1; then
   rebrand_engine "$ENGINE" && sign_engine "$ENGINE"
