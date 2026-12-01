@@ -2757,6 +2757,33 @@ ipcMain.on('win:size', (_e, w, h, off = 0) => {
   if (!same) applySize(); // nothing changed: leave the window alone (re-applying it made it shiver on a busy Mac)
 });
 let sizedZoom = null;
+// Click-through: the window is one see-through box around the player, playlist, panels... so the gaps between them used to
+// swallow clicks meant for other apps. The page reports where its visible parts are; we watch the cursor and let clicks fall
+// through to whatever is behind whenever it is over a gap. (Polling, not forwarded mouse events: it works the same on Mac and
+// Windows, and an unclear state always means "clickable".)
+let hitRects = null, hitFull = true, pressUntil = 0, ignoring = false;
+ipcMain.on('win:hits', (_e, rects, full) => {
+  hitRects = Array.isArray(rects) ? rects.slice(0, 64).filter((r) => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)) : null;
+  hitFull = !!full;
+});
+ipcMain.on('win:press', (_e, on) => { pressUntil = on ? Date.now() + 20000 : 0; });
+function setIgnore(on) {
+  if (on === ignoring || !win || win.isDestroyed()) return;
+  ignoring = on;
+  if (process.env.MINAPP_DEBUG) log('click-through ' + (on ? 'on' : 'off'));
+  try { win.setIgnoreMouseEvents(on); } catch (e) { ignoring = false; log('click-through failed: ' + e.message); }
+}
+function clickThroughTick() {
+  try {
+    if (process.platform === 'linux' || !win || win.isDestroyed() || !win.isVisible()) return setIgnore(false); // Linux does not report the cursor while a window ignores it
+    if (!hitRects || !hitRects.length || hitFull || dragTimer || rescaleTimer || Date.now() < pressUntil) return setIgnore(false);
+    const c = screen.getCursorScreenPoint(), b = win.getContentBounds(), z = zoom || 1;
+    const x = (c.x - b.x) / z, y = (c.y - b.y) / z, P = 5;
+    if (x < 0 || y < 0 || x > b.width / z || y > b.height / z) return setIgnore(false); // not over us at all
+    setIgnore(!hitRects.some((r) => x >= r[0] - P && x <= r[2] + P && y >= r[1] - P && y <= r[3] + P));
+  } catch (e) { setIgnore(false); }
+}
+setInterval(clickThroughTick, 40);
 ipcMain.handle('art:get', async (_e, url) => {
   url = String(url || '');
   if (url.startsWith('thumb:')) return thumbCache.get(url) || null; // Windows media-controls picture
@@ -2804,10 +2831,14 @@ ipcMain.on('win:dragstart', () => {
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; } // a leftover drag is dropped, never doubled
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds();
   const t0 = Date.now();
+  let lastC = c0, moved = t0;
   dragTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(dragTimer); dragTimer = null; return; }
     if (Date.now() - t0 > 400 && !win.isFocused()) { stopDrags(); return; } // lost focus = mouse released elsewhere
     const c = screen.getCursorScreenPoint();
+    // The window moves with the cursor, so the page never sees the mouse move and cannot notice a lost button-release.
+    // Backstop: a cursor that stays put for 4 s ends the drag (a real drag is grabbed again with one click).
+    if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); } else if (Date.now() - moved > 4000) { stopDrags(); return; }
     const [x, y] = snapPos(b0.x + c.x - c0.x, b0.y + c.y - c0.y, b0.width, b0.height);
     win.setBounds({ x, y, width: b0.width, height: b0.height });
   }, 16);
@@ -2816,9 +2847,11 @@ ipcMain.on('win:dragstart', () => {
 ipcMain.on('win:rescale-start', (_e, edge) => {
   if (!win || win.isDestroyed() || rescaleTimer || !['left', 'right', 'top', 'bottom'].includes(edge)) return;
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), z0 = zoom, horiz = edge === 'left' || edge === 'right';
+  let lastRC = c0, movedR = Date.now();
   rescaleTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(rescaleTimer); rescaleTimer = null; return; }
     const c = screen.getCursorScreenPoint();
+    if (c.x !== lastRC.x || c.y !== lastRC.y) { lastRC = c; movedR = Date.now(); } else if (Date.now() - movedR > 4000) { stopDrags(); return; } // lost button-release backstop
     const d = edge === 'right' ? c.x - c0.x : edge === 'left' ? c0.x - c.x : edge === 'bottom' ? c.y - c0.y : c0.y - c.y;
     const z = Math.max(0.5, Math.min(3, Math.round(z0 * ((horiz ? b0.width : b0.height) + d) / (horiz ? b0.width : b0.height) * 20) / 20)); // steps of 0.05
     if (z === zoom) return;
@@ -3285,7 +3318,7 @@ app.whenReady().then(() => {
   });
   win.on('closed', () => app.quit());
   for (const ev of ['blur', 'hide', 'minimize']) win.on(ev, stopDrags);
-  win.webContents.on('did-start-navigation', stopDrags); win.webContents.on('render-process-gone', stopDrags);
+  win.webContents.on('did-start-navigation', () => { stopDrags(); hitRects = null; setIgnore(false); }); win.webContents.on('render-process-gone', stopDrags);
   win.on('hide', savePos);
   app.on('before-quit', savePos);
   // Equalizer comes back on its own only where it is safe: YouTube capture, or the Equalizer APO route.

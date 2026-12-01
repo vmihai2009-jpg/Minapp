@@ -182,7 +182,7 @@
   api.widgetGet().then((m) => { if (m && m !== 'off') setWidget(m, false); }).catch(() => {});
 
   // keep the Electron window sized to the Winamp windows (and any open menu)
-  let lw = 0, lh = 0, lo = 0;
+  let lw = 0, lh = 0, lo = 0, lastHitSig = '';
   setInterval(() => {
     if (document.hidden) return;
     restack();
@@ -193,10 +193,17 @@
     }
     if (document.querySelector('.context-menu, #webamp-context-menu')) expand(); // menu still open
     let right = 0, bottom = 0;
+    const hits = [];
+    for (const c of document.querySelectorAll('#webamp > *, #app > *')) if (!els.includes(c)) els.push(c);
     els.forEach((el) => {
       const r = el.getBoundingClientRect();
-      if (r.width && r.height) { right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom); }
+      if (r.width && r.height) {
+        right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom);
+        if (!el.classList.contains('mn-edge') && !(!el.id && getComputedStyle(el).pointerEvents === 'none')) hits.push([Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]);
+      }
     });
+    // tell the main process where the visible parts are, so the see-through gaps between them let clicks pass to other apps
+    { const sig = hits.join(';') + '|' + (Date.now() < expandUntil ? 1 : 0); if (sig !== lastHitSig) { lastHitSig = sig; api.hitRects(hits, Date.now() < expandUntil); } }
     try { // if Milkdrop is open but its element wasn't found, still leave room for it
       const m = webamp.store.getState().windows.genWindows.milkdrop;
       if (m && m.open) { right = Math.max(right, artOffset() + 275 + 275); bottom = Math.max(bottom, 232); }
@@ -228,7 +235,9 @@
   // The drag must end no matter what: the mouse-up can be lost when Milkdrop or a skin change rebuilds the windows, so we
   // listen in the capture phase (nothing can swallow it), on every kind of release, and release when the mouse is seen
   // moving with no button held (the safety net).
-  const endDrags = () => { api.dragEnd(); api.rescaleEnd(); };
+  let btnDown = false;
+  const endDrags = () => { if (!btnDown) return; btnDown = false; api.dragEnd(); api.rescaleEnd(); api.press(false); };
+  window.addEventListener('mousedown', () => { btnDown = true; api.press(true); }, true); // a held button keeps the window clickable even if the cursor strays
   for (const ev of ['mouseup', 'pointerup', 'pointercancel', 'dragend', 'drop', 'contextmenu', 'dblclick', 'blur']) window.addEventListener(ev, endDrags, true);
   document.addEventListener('visibilitychange', endDrags);
   document.addEventListener('mouseleave', (e) => { if (!e.buttons) endDrags(); });

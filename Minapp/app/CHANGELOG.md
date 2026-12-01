@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.74
+- Clicks now pass through the empty see-through space around Minapp (between the player, playlist, album panel and Milkdrop panel) to the apps behind it, on Mac and Windows. Only the visible windows catch clicks.
+- Dragging the window can no longer stay "stuck" to the mouse: a drag now also ends by itself if the cursor stops for 4 seconds (the window can't otherwise see a lost mouse-release), and the same for resizing by an edge.
+
 ## 1.9.72
 - Milkdrop for gigs. MENU > "Milkdrop settings…" opens a panel under the player. Click a line to change it (right-click or the mouse wheel goes back): what to LISTEN TO (AUTO, the WHOLE COMPUTER, so Rekordbox or any app moves the visuals, or ONE AUDIO INPUT such as a mixer, a controller's input or a virtual cable), SENSITIVITY, how often a NEW LOOK comes, RANDOM or IN ORDER, BLEND time (0 = hard cut), CHANGE ON A BEAT (switches on the next strong beat, like a drop), only your FAVOURITES, FRAME RATE, SHARPNESS, the look's name on screen, which SCREEN the output goes to and FULL SCREEN or WINDOW. The top line shows what Minapp hears.
 - [OPEN OUTPUT] (or Ctrl/Cmd+Shift+V) opens the visuals full screen on a second screen or projector. In that window: Space = next look, Backspace = back, H = hold, B = blackout, L = love, X = never show again, F or double-click = full screen, Esc = close. From any app (Rekordbox in front): Ctrl+Alt+Shift+Right / Left = next / previous look, Ctrl+Alt+Shift+B = blackout.
