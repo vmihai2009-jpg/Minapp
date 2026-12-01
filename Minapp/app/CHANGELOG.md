@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.75
+- Mac: Minapp no longer asks for "record this computer's screen and audio" every time it opens. It now only listens to the system sound when macOS has already allowed it, and asks at most once, when you turn the visualizer on or pick system sound in Milkdrop settings. Without the permission the visualizer uses a generic beat. The Minapp menu shows "Visualizer: allow Minapp to hear the music…" with the steps (switch Minapp on under Screen & System Audio Recording, remove any old duplicate Minapp line, then reopen).
+
 ## 1.9.72
 - Milkdrop for gigs. MENU > "Milkdrop settings…" opens a panel under the player. Click a line to change it (right-click or the mouse wheel goes back): what to LISTEN TO (AUTO, the WHOLE COMPUTER, so Rekordbox or any app moves the visuals, or ONE AUDIO INPUT such as a mixer, a controller's input or a virtual cable), SENSITIVITY, how often a NEW LOOK comes, RANDOM or IN ORDER, BLEND time (0 = hard cut), CHANGE ON A BEAT (switches on the next strong beat, like a drop), only your FAVOURITES, FRAME RATE, SHARPNESS, the look's name on screen, which SCREEN the output goes to and FULL SCREEN or WINDOW. The top line shows what Minapp hears.
 - [OPEN OUTPUT] (or Ctrl/Cmd+Shift+V) opens the visuals full screen on a second screen or projector. In that window: Space = next look, Backspace = back, H = hold, B = blackout, L = love, X = never show again, F or double-click = full screen, Esc = close. From any app (Rekordbox in front): Ctrl+Alt+Shift+Right / Left = next / previous look, Ctrl+Alt+Shift+B = blackout.
