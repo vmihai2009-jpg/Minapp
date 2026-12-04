@@ -182,7 +182,7 @@
   api.widgetGet().then((m) => { if (m && m !== 'off') setWidget(m, false); }).catch(() => {});
 
   // keep the Electron window sized to the Winamp windows (and any open menu)
-  let lw = 0, lh = 0, lo = 0, lastHitSig = '';
+  let lw = 0, lh = 0, lo = 0;
   setInterval(() => {
     if (document.hidden) return;
     restack();
@@ -193,17 +193,10 @@
     }
     if (document.querySelector('.context-menu, #webamp-context-menu')) expand(); // menu still open
     let right = 0, bottom = 0;
-    const hits = [];
-    for (const c of document.querySelectorAll('#webamp > *, #app > *')) if (!els.includes(c)) els.push(c);
     els.forEach((el) => {
       const r = el.getBoundingClientRect();
-      if (r.width && r.height) {
-        right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom);
-        if (!el.classList.contains('mn-edge') && !(!el.id && getComputedStyle(el).pointerEvents === 'none')) hits.push([Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]);
-      }
+      if (r.width && r.height) { right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom); }
     });
-    // tell the main process where the visible parts are, so the see-through gaps between them let clicks pass to other apps
-    { const sig = hits.join(';') + '|' + (Date.now() < expandUntil ? 1 : 0); if (sig !== lastHitSig) { lastHitSig = sig; api.hitRects(hits, Date.now() < expandUntil); } }
     try { // if Milkdrop is open but its element wasn't found, still leave room for it
       const m = webamp.store.getState().windows.genWindows.milkdrop;
       if (m && m.open) { right = Math.max(right, artOffset() + 275 + 275); bottom = Math.max(bottom, 232); }
@@ -228,26 +221,14 @@
     // any of the skin's title bars (player, equalizer, playlist, Milkdrop) moves the whole of Minapp. Webamp's own
     // dragging used to move just that one window inside ours, where it was snapped straight back: the "glitch"
     const grab = widgetMode === 'small' ? e.target.closest('#main-window') && !e.target.closest('#time, #visualizer') : (e.target.closest('#title-bar') || (e.target.classList && e.target.classList.contains('draggable') && e.target.closest('#webamp') ? e.target : null));
-    if (e.button !== 0 || e.ctrlKey || (e.buttons & ~1) || !grab || e.target.closest('#option, #minimize, #shade, #close, #playlist-close-button, #playlist-shade-button, #equalizer-close, #equalizer-shade, .gen-close, button, input, [role=button]')) return;
+    if (e.button !== 0 || !grab || e.target.closest('#option, #minimize, #shade, #close, #playlist-close-button, #playlist-shade-button, #equalizer-close, #equalizer-shade, .gen-close, button, input, [role=button]')) return;
     e.stopPropagation();
     api.dragStart();
   }, true);
   // The drag must end no matter what: the mouse-up can be lost when Milkdrop or a skin change rebuilds the windows, so we
   // listen in the capture phase (nothing can swallow it), on every kind of release, and release when the mouse is seen
   // moving with no button held (the safety net).
-  // A right-click or Ctrl+click on the skin must never reach Webamp: it would start Webamp's own window drag, and the menu that
-  // opens swallows the mouse release on a Mac, so the windows then follow the cursor until the next click.
-  document.addEventListener('mousedown', (e) => {
-    if ((e.button !== 0 || e.ctrlKey) && e.target.closest && e.target.closest('#webamp, #main-window, #equalizer-window, #playlist-window, #milkdrop-window') && !e.target.closest('#playlist-view')) e.stopPropagation();
-  }, true);
-  // fake the release a menu swallowed, so anything still waiting for it (Webamp's drag, ours) lets go
-  const releaseMouse = () => {
-    for (const t of [document, window]) { try { t.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, buttons: 0 })); } catch {} }
-  };
-  api.onRelease && api.onRelease(releaseMouse);
-  let btnDown = false;
-  const endDrags = () => { if (!btnDown) return; btnDown = false; api.dragEnd(); api.rescaleEnd(); api.press(false); };
-  window.addEventListener('mousedown', () => { btnDown = true; api.press(true); }, true); // a held button keeps the window clickable even if the cursor strays
+  const endDrags = () => { api.dragEnd(); api.rescaleEnd(); };
   for (const ev of ['mouseup', 'pointerup', 'pointercancel', 'dragend', 'drop', 'contextmenu', 'dblclick', 'blur']) window.addEventListener(ev, endDrags, true);
   document.addEventListener('visibilitychange', endDrags);
   document.addEventListener('mouseleave', (e) => { if (!e.buttons) endDrags(); });
@@ -572,7 +553,7 @@
     if (!(e.target.closest && e.target.closest('#option'))) return;
     swallow(e); api.showMenu();
   }, true);
-  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); releaseMouse(); const gw = e.target.closest && e.target.closest('.gen-window'); api.showMenu(gw && [...gw.querySelectorAll('canvas')].some((c) => c.width > 100) ? 'milk' : undefined); }, true);
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); const gw = e.target.closest && e.target.closest('.gen-window'); api.showMenu(gw && [...gw.querySelectorAll('canvas')].some((c) => c.width > 100) ? 'milk' : undefined); }, true);
 
   // show/hide the playlist and equalizer windows (the menu uses the skin's own PL / EQ buttons)
   api.onWindowToggle((id) => {
