@@ -505,7 +505,8 @@ ipcMain.handle('milk:set', (_e, patch) => {
   for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
   const next = { ...before, ...clean };
   writeCfg({ milk: next });
-  if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; applyAudio(); }
+  if (before.category !== next.category || before.dvd !== next.dvd) { try { buildMenu(); } catch {} }
+  if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; if (next.input === 'system') capExplicit = true; applyAudio(); }
   return next;
 });
 function screensList() {
@@ -513,6 +514,19 @@ function screensList() {
   return screen.getAllDisplays().map((d, i) => ({ id: d.id, n: i + 1, w: d.size.width, h: d.size.height, primary: d.id === prim }));
 }
 ipcMain.handle('milk:displays', () => screensList());
+// VJ loops for the RAVE look set: video clips in <Minapp data>/vj-loops (Beeple's free Creative Commons loops, or any clips)
+const loopsDir = () => path.join(app.getPath('userData'), 'vj-loops');
+ipcMain.handle('milk:loops', () => {
+  try {
+    fs.mkdirSync(loopsDir(), { recursive: true });
+    const { pathToFileURL } = require('url');
+    const found = [];
+    const walk = (dir, depth) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory() && depth < 2) walk(f, depth + 1); else if (/\.(mp4|mov|m4v|webm)$/i.test(e.name) && !e.name.startsWith('.')) found.push({ name: e.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase(), url: pathToFileURL(f).href }); } };
+    walk(loopsDir(), 0);
+    return found.sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) { log('loops list failed: ' + e.message); return []; }
+});
+ipcMain.on('milk:loops-open', () => { try { fs.mkdirSync(loopsDir(), { recursive: true }); shell.openPath(loopsDir()); } catch {} });
 function pickDisplay(want) {
   const all = screen.getAllDisplays();
   const hit = all.find((d) => d.id === want);
@@ -557,8 +571,20 @@ async function runCapture(mode) {
 // Milkdrop settings (menu > Milkdrop settings): what the visuals listen to. 'auto' follows the music source as before;
 // 'system' always listens to everything the computer plays (Rekordbox or any other app); 'device' listens to one audio
 // input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
-const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
+// Mac: listening to the system sound needs "Screen & System Audio Recording". Asking macOS for it pops up a system dialog
+// every time Minapp tries without the permission, so Minapp only tries when it is already granted, or once when the person
+// has just asked for it (turned the visualizer on or picked "system sound" in Milkdrop settings). Otherwise the visualizer
+// uses its generic beat, and the menu says how to allow it.
+let capExplicit = false;
+function macCaptureStatus() { try { return systemPreferences.getMediaAccessStatus('screen'); } catch { return 'unknown'; } }
+function macCaptureAllowed() {
+  if (macCaptureStatus() === 'granted') return true;
+  if (capExplicit && !readCfg().macCapAsked) { capExplicit = false; writeCfg({ macCapAsked: true }); return true; }
+  capExplicit = false;
+  return false;
+}
 function desiredMode() {
   const mc = milkCfg();
   const dev = mc.input === 'device' && mc.device ? mc.device : '';
@@ -569,6 +595,7 @@ function desiredMode() {
   if (eqOn && (playerSrc === 'youtube' || eqPref === 'capture')) mode = { kind: 'eq', src: playerSrc };
   else if (vizOn && !vizFailed) mode = dev ? { kind: 'viz', src, device: dev } : { kind: 'viz', src };
   if (mode && mode.src === 'youtube' && !playerWin()) mode = null;
+  if (mode && mode.src === 'system' && isMac && !macCaptureAllowed()) mode = null; // never ask macOS for permission at start-up
   if (mode && mode.src === 'system' && !isWin && !(isMac && mode.kind === 'viz')) mode = null; // on a Mac only the listen-only visualizer capture, never the mute-and-replay equalizer
   return mode;
 }
@@ -2826,8 +2853,9 @@ function stopDrags() {
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); }
   if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); }
 }
+let menuShownAt = 0;
 ipcMain.on('win:dragstart', () => {
-  if (!win) return;
+  if (!win || Date.now() - menuShownAt < 700) return; // a Mac delivers a right-click's button-down after the menu opened: never a drag
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; } // a leftover drag is dropped, never doubled
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds();
   const t0 = Date.now();
@@ -3116,6 +3144,13 @@ function menuItems() {
     { label: 'Equalizer window', click: send('equalizer') },
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
     { label: 'Milkdrop settings…', click: () => milkSend('panel') },
+    { label: 'Milkdrop looks', submenu: [
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
+      { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: milkCfg().category === 'xpplus', click: () => milkSend('cat:xpplus') },
+      { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: milkCfg().category === 'raveplus', click: () => milkSend('cat:raveplus') },
+      { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
+    ] },
+    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
     { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
@@ -3141,7 +3176,8 @@ function menuItems() {
     ] },
     { label: 'Sound', submenu: [
       { label: eqLabel, type: 'checkbox', checked: eqOn, click: toggleEq },
-      ...(isWin || isMac ? [{ label: 'Visualizer follows the music', type: 'checkbox', checked: vizOn, click: async () => { vizOn = !vizOn; vizFailed = false; writeCfg({ viz: vizOn }); await applyAudio(); } }] : []),
+      ...(isWin || isMac ? [{ label: 'Visualizer follows the music', type: 'checkbox', checked: vizOn, click: async () => { vizOn = !vizOn; vizFailed = false; if (vizOn) capExplicit = true; writeCfg({ viz: vizOn }); await applyAudio(); } }] : []),
+      ...(isMac && macCaptureStatus() !== 'granted' ? [{ label: 'Visualizer: allow Minapp to hear the music…', click: () => { capExplicit = false; shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'); dialog.showMessageBox(win, { type: 'info', message: 'Allow Minapp under Screen & System Audio Recording', detail: 'In the System Settings window that just opened, switch Minapp on (if there are two Minapp lines, switch both on, or remove the old one with the minus button and open Minapp again). Then quit and reopen Minapp. Until then the visualizer uses a generic beat.' }); } }] : []),
       sleepMenu(),
     ] },
     { type: 'separator' },
@@ -3197,6 +3233,7 @@ ipcMain.handle('menu:items', () => {
 });
 ipcMain.on('menu:pick', (_e, id) => { const f = menuClicks[id]; if (typeof f === 'function') { try { f({}, win); } catch (e) { log('menu pick error: ' + e.message); } } });
 ipcMain.on('menu:show', () => {
+  menuShownAt = Date.now(); stopDrags();
   if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win });
 });
 

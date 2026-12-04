@@ -11,9 +11,10 @@
 // Ideas borrowed (and renamed in plain words): projectM's preset duration, soft/hard cut and beat sensitivity, Butterchurn's
 // blend time and render size, and the VJ-tool habits of an audio-input choice, a gain knob, blackout and a hold button.
 import { setText, textBg } from './download-bar.js';
+import { SCENES, layerSurface } from './rave-3d.js';
 
 export const MILK_DEFAULTS = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false,
-  pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+  pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 
 const CYCLES = [0, 8, 15, 20, 30, 45, 60, 90, 120, 300];
 const BLENDS = [0, 1, 2.7, 4, 6, 10];
@@ -67,7 +68,15 @@ export async function initMilkLive(webamp, api, media) {
 
   // ----- the looks (presets) -----
   const presets = () => mk().presets || [];
-  const nameOf = (i) => (presets()[i] ? presets()[i].name : '');
+  // RAVE also holds looks that are not Milkdrop presets: live 3D scenes and VJ video loops (a folder of clips). They are
+  // numbered from X0 up so they can share the same history, favourites and cycling as the presets.
+  const X0 = 100000;
+  let loops = [];
+  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name })));
+  const extraOf = (i) => (i >= X0 ? extras()[i - X0] : null);
+  async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } }
+  readLoops();
+  const nameOf = (i) => (i >= X0 ? (extraOf(i) || {}).name || '' : presets()[i] ? presets()[i].name : '');
   async function jsonOf(i) {
     const p = presets()[i];
     if (!p) return null;
@@ -76,16 +85,44 @@ export async function initMilkLive(webamp, api, media) {
     store.dispatch({ type: 'RESOLVE_PRESET_AT_INDEX', index: i, json });
     return json;
   }
+  // two sets of looks: WINDOWS XP (the ones Webamp brings) and RAVE (35 tunnels, lasers, strobes and neon looks from the
+  // butterchurn-presets collection, MIT licence, see rave-presets.js), both live in the same list; these hold who is in which
+  let xpIdx = null, raveIdx = new Set();
+  async function addRave() {
+    const n = presets().length;
+    xpIdx = new Set(presets().map((p, i) => i));
+    let rave = {};
+    try { rave = (await import('./rave-presets.js')).default; } catch (e) { api.log('rave looks failed to load: ' + e.message); }
+    const have = new Map(presets().map((p, i) => [p.name, i]));
+    const add = [];
+    for (const name of Object.keys(rave)) {
+      if (have.has(name)) raveIdx.add(have.get(name));
+      else { raveIdx.add(n + add.length); add.push({ type: 'RESOLVED', name, preset: rave[name] }); }
+    }
+    if (add.length) store.dispatch({ type: 'GOT_BUTTERCHURN_PRESETS', presets: add });
+  }
+  const inCat = (i) => (S.category === 'raveplus' ? (loops.length ? i >= X0 && (extraOf(i) || {}).kind === 'video' : i >= X0) : i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
   const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
   function pool() {
-    const all = presets().map((p, i) => i), b = banned(), l = loved();
+    const all = presets().map((p, i) => i).concat(extras().map((x, k) => X0 + k)).filter(inCat), b = banned(), l = loved();
     let ok = all.filter((i) => !b.has(nameOf(i)));
     if (S.pool === 'loved') { const only = ok.filter((i) => l.has(nameOf(i))); if (only.length) ok = only; }
     return ok.length ? ok : all;
   }
   let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0;
   async function go(i, cut, back) {
+    if (i != null && i >= X0) {
+      const x = extraOf(i); if (!x) return;
+      ++goT;
+      if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
+      cur = i; lastChange = Date.now();
+      layerShow(x);
+      if (out && out.viz && S.names) { try { out.viz.launchSongTitleAnim(x.name); } catch {} }
+      paint();
+      return;
+    }
     if (i == null || !presets()[i]) return;
+    layerShow(null);
     const ticket = ++goT;
     let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + e.message); return; }
     if (!json || ticket !== goT) return;
@@ -114,14 +151,173 @@ export async function initMilkLive(webamp, api, media) {
     let idx; try { idx = mk().currentPresetIndex; } catch { return; }
     if (idx === lastIdx) return;
     lastIdx = idx;
-    if (!selfSelect && idx != null && idx !== cur) { if (cur != null) hist.push(cur); cur = idx; lastChange = Date.now(); blendNow = S.blendSec; jsonOf(idx).then((j) => { if (out && out.viz && j) { try { out.viz.loadPreset(j, S.blendSec); } catch {} } }).catch(() => {}); paint(); }
+    if (!selfSelect && idx != null && idx !== cur) { if (cur != null) hist.push(cur); cur = idx; layerShow(null); lastChange = Date.now(); blendNow = S.blendSec; jsonOf(idx).then((j) => { if (out && out.viz && j) { try { out.viz.loadPreset(j, S.blendSec); } catch {} } }).catch(() => {}); paint(); }
   });
-  const firstLook = setInterval(() => { // the first look once the list has loaded
+  const firstLook = setInterval(async () => { // the first look once the list has loaded
     if (!presets().length) return;
     clearInterval(firstLook);
+    await addRave();
     const c = mk().currentPresetIndex;
-    if (c != null) { cur = c; lastIdx = c; } else next(true);
+    if (c != null && inCat(c)) { cur = c; lastIdx = c; } else next(true);
   }, 400);
+  function setCategory(c) {
+    if (!['xp', 'rave', 'xpplus', 'raveplus'].includes(c)) return;
+    save({ category: c });
+    api.milkSet(S).catch(() => {});
+    flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)' }[c] || 'WINDOWS XP LOOKS');
+    if (cur == null || !inCat(cur)) next(false);
+    if (c !== 'xp') readLoops().then(() => { if (cur == null || !inCat(cur)) next(false); });
+    paint();
+  }
+  function setDvd(on) { save({ dvd: !!on }); api.milkSet(S).catch(() => {}); flash(on ? 'DVD LOGO ON' : 'DVD LOGO OFF'); paint(); }
+
+  // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
+  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, abuf = null, tbuf2 = null;
+  // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
+  function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); next(true); }
+  function layerShow(x) {
+    layerItem = x;
+    if (layerIn) layerIn.show(x);
+    if (out && out.layer) out.layer.show(x);
+  }
+  function audioNow(ts) { // bass, level and a fading kick, read at most once a frame
+    if (ts === audAt) return aud;
+    audAt = ts;
+    const a = media._analyser; if (!a) return aud;
+    if (!abuf || abuf.length !== a.frequencyBinCount) abuf = new Uint8Array(a.frequencyBinCount);
+    if (!tbuf2 || tbuf2.length !== a.fftSize) tbuf2 = new Uint8Array(a.fftSize);
+    a.getByteFrequencyData(abuf); a.getByteTimeDomainData(tbuf2);
+    let b = 0; for (let i = 1; i <= 6; i++) b += abuf[i]; b = (b / (6 * 255)) * Math.min(2, S.sens);
+    let sm = 0; for (let i = 0; i < tbuf2.length; i += 4) { const x = (tbuf2[i] - 128) / 128; sm += x * x; }
+    const L = Math.sqrt(sm / (tbuf2.length / 4)) * S.sens;
+    let K = aud.K * 0.9; if (b > 0.45 && b > audBass * 1.25) K = 1;
+    audBass += (b - audBass) * 0.05;
+    aud = { B: Math.min(1, b), L: Math.min(1, L), K };
+    return aud;
+  }
+  function layerInTick(ts) {
+    requestAnimationFrame(layerInTick);
+    if (!milkOpen()) { if (layerIn) layerIn.draw(ts, null, aud, 1); return; }
+    if (!layerIn && !layerItem) return;
+    if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed, () => S.blendSec || 1.5); layerIn.show(layerItem); }
+    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
+    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
+  }
+  requestAnimationFrame(layerInTick);
+
+  // ----- the bouncing DVD logo: drawn over the visuals, in the Milkdrop window and in the output window -----
+  // It moves in a straight line at a steady speed, bounces off the edges and takes a new colour at every bounce; when it
+  // hits a corner exactly, it flashes.
+  // the logo itself, drawn once per colour/size/style into a small picture (cached) and stamped every frame
+  const DVD_SIZES = { small: 0.075, medium: 0.11, large: 0.17 };
+  const DVD_STYLES = ['pixel', 'classic', 'neon', 'chrome', 'vhs'];
+  const DVD_NAMES = { pixel: 'PIXEL', classic: 'CLASSIC', neon: 'NEON', chrome: 'CHROME', vhs: 'VHS TAPE' };
+  const sprites = new Map();
+  function logoShape(c, w, h, fill, stroke, lineW) { // "DVD" over a flat disc with "VIDEO" cut out of it
+    c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    c.font = `italic 900 ${h * 0.74}px "Arial Black", Impact, Arial, sans-serif`;
+    if (fill) { c.fillStyle = fill; c.fillText('DVD', w / 2, h * 0.66); }
+    if (stroke) { c.strokeStyle = stroke; c.lineWidth = lineW; c.strokeText('DVD', w / 2, h * 0.66); }
+    c.beginPath(); c.ellipse(w / 2, h * 0.82, w * 0.48, h * 0.16, 0, 0, Math.PI * 2);
+    if (fill) c.fill(); if (stroke) c.stroke();
+    c.font = `italic 900 ${h * 0.2}px "Arial Black", Impact, Arial, sans-serif`;
+    if (fill) { c.save(); c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000'; c.fillText('VIDEO', w / 2, h * 0.87); c.restore(); }
+    else if (stroke) { c.fillStyle = stroke; c.fillText('VIDEO', w / 2, h * 0.87); }
+  }
+  function dvdSprite(style, hue, lw, lh, k) {
+    const key = style + '|' + hue + '|' + Math.round(lw);
+    let cv = sprites.get(key);
+    if (cv) return cv;
+    if (sprites.size > 60) sprites.clear();
+    cv = document.createElement('canvas');
+    const col = `hsl(${hue} 100% 58%)`;
+    if (style === 'pixel') { // drawn tiny, snapped to hard pixels with a dark outline, then blown up without smoothing
+      const pw = 56, ph = Math.round(pw * 0.52);
+      cv.width = pw; cv.height = ph;
+      const c = cv.getContext('2d');
+      logoShape(c, pw, ph, '#fff');
+      const im = c.getImageData(0, 0, pw, ph), d = im.data, on = new Uint8Array(pw * ph);
+      for (let i = 0; i < pw * ph; i++) on[i] = d[i * 4 + 3] > 110 ? 1 : 0;
+      const [cr, cg, cb] = hsl2rgb(hue, 1, 0.58);
+      for (let yy = 0; yy < ph; yy++) for (let xx = 0; xx < pw; xx++) {
+        const i = yy * pw + xx, o = i * 4;
+        if (on[i]) { const shade = yy < ph * 0.3 ? 1.15 : 1; d[o] = Math.min(255, cr * shade); d[o + 1] = Math.min(255, cg * shade); d[o + 2] = Math.min(255, cb * shade); d[o + 3] = 255; }
+        else {
+          const near = (xx > 0 && on[i - 1]) || (xx < pw - 1 && on[i + 1]) || (yy > 0 && on[i - pw]) || (yy < ph - 1 && on[i + pw]);
+          if (near) { d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = 230; } else d[o + 3] = 0;
+        }
+      }
+      c.putImageData(im, 0, 0);
+    } else {
+      const W = Math.ceil(lw * k), H = Math.ceil(lh * k);
+      cv.width = W; cv.height = H;
+      const c = cv.getContext('2d');
+      if (style === 'neon') {
+        c.shadowColor = col; c.shadowBlur = W * 0.06;
+        logoShape(c, W, H, null, col, Math.max(1.5, W * 0.014));
+        c.shadowBlur = W * 0.02; logoShape(c, W, H, null, `hsl(${hue} 100% 88%)`, Math.max(1, W * 0.006));
+      } else if (style === 'chrome') {
+        const gr = c.createLinearGradient(0, 0, 0, H);
+        gr.addColorStop(0, `hsl(${hue} 30% 96%)`); gr.addColorStop(0.45, `hsl(${hue} 60% 55%)`); gr.addColorStop(0.5, `hsl(${hue} 70% 22%)`); gr.addColorStop(0.75, `hsl(${hue} 60% 62%)`); gr.addColorStop(1, `hsl(${hue} 40% 90%)`);
+        logoShape(c, W, H, gr);
+        c.globalCompositeOperation = 'source-atop'; c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 1; logoShape(c, W, H, null, 'rgba(0,0,0,.55)', Math.max(1, W * 0.008));
+      } else if (style === 'vhs') { // red and cyan ghosts pulled apart, plus scanlines
+        const off = Math.max(1, W * 0.012);
+        c.globalCompositeOperation = 'lighter';
+        c.save(); c.translate(-off, 0); logoShape(c, W, H, 'rgba(255,0,60,.85)'); c.restore();
+        c.save(); c.translate(off, 0); logoShape(c, W, H, 'rgba(0,220,255,.85)'); c.restore();
+        logoShape(c, W, H, `hsla(${hue} 100% 60% / .65)`);
+        c.globalCompositeOperation = 'destination-out'; c.fillStyle = 'rgba(0,0,0,.45)';
+        for (let yy = 0; yy < H; yy += Math.max(2, Math.round(k * 2))) c.fillRect(0, yy, W, Math.max(1, Math.round(k)));
+      } else logoShape(c, W, H, col);
+    }
+    sprites.set(key, cv);
+    return cv;
+  }
+  function hsl2rgb(h, s1, l) { const a = s1 * Math.min(l, 1 - l), f = (n) => { const kk = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(kk - 3, 9 - kk, 1))); }; return [f(0), f(8), f(4)]; }
+  function dvdSurface(doc, win) {
+    const cv = doc.createElement('canvas');
+    cv.style.cssText = 'position:fixed;pointer-events:none;z-index:99;display:none';
+    doc.body.appendChild(cv);
+    const g = cv.getContext('2d');
+    let x = 30, y = 20, dx = 1, dy = 1, hue = Math.random() * 360, last = 0, flashUntil = 0;
+    return {
+      cv,
+      draw(ts, r) {
+        if (!r || r.w < 40 || r.h < 30) { cv.style.display = 'none'; last = 0; return; }
+        const k = Math.min(win.devicePixelRatio || 1, 2), W = Math.round(r.w * k), H = Math.round(r.h * k);
+        cv.style.display = 'block'; cv.style.left = r.l + 'px'; cv.style.top = r.t + 'px'; cv.style.width = r.w + 'px'; cv.style.height = r.h + 'px';
+        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+        const lw = Math.max(48, r.w * (DVD_SIZES[S.dvdSize] || 0.11)), lh = lw * 0.52, sp = r.w * 0.13;
+        const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
+        x += dx * sp * dt; y += dy * sp * 0.78 * dt;
+        let hx = false, hy = false;
+        if (x <= 0) { x = 0; dx = 1; hx = true; } else if (x + lw >= r.w) { x = r.w - lw; dx = -1; hx = true; }
+        if (y <= 0) { y = 0; dy = 1; hy = true; } else if (y + lh >= r.h) { y = r.h - lh; dy = -1; hy = true; }
+        if (hx || hy) { hue = (hue + 50 + Math.random() * 200) % 360; }
+        if (hx && hy) flashUntil = ts + 900;
+        g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, r.w, r.h);
+        const spr = dvdSprite(S.dvdStyle, Math.round(hue), lw, lh, k);
+        if (ts < flashUntil) { g.shadowColor = '#fff'; g.shadowBlur = lw * 0.35 * ((flashUntil - ts) / 900); }
+        else { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = S.dvdStyle === 'pixel' ? 0 : lw * 0.05; }
+        g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
+        g.drawImage(spr, Math.round(x), Math.round(y), lw, lh);
+        g.shadowBlur = 0;
+      },
+      hide() { cv.style.display = 'none'; last = 0; },
+      remove() { cv.remove(); },
+    };
+  }
+  let dvdIn = null;
+  function dvdInTick(ts) {
+    requestAnimationFrame(dvdInTick);
+    if (!S.dvd || !milkOpen()) { if (dvdIn) dvdIn.hide(); return; }
+    if (!dvdIn) dvdIn = dvdSurface(document, window);
+    // Webamp's Milkdrop window has no id of its own: it is the big canvas inside Webamp that is not part of the player
+    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
+    dvdIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null);
+  }
+  requestAnimationFrame(dvdInTick);
 
   // ----- what is heard: level, beat, sound present -----
   let tbuf = null, fbuf = null, level = 0, bassAvg = 0.2, lastBeat = 0, lastSound = 0, soundNow = false;
@@ -228,6 +424,9 @@ export async function initMilkLive(webamp, api, media) {
       if (gap && ts - out.last < gap) return;
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
+      if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
+      if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
+      else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
       try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
     };
@@ -281,6 +480,11 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
+    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
+    { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
+    { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
+    { k: 'dvdStyle', label: ' LOGO STYLE', show: () => S.dvd, tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal) or VHS TAPE (colour ghosts and scanlines).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d) }); api.milkSet(S).catch(() => {}); } },
+    { k: 'dvdSize', label: ' LOGO SIZE', show: () => S.dvd, tip: 'How big the DVD logo is.', get: () => String(S.dvdSize || 'medium').toUpperCase(), step: (d) => { save({ dvdSize: stepOf(['small', 'medium', 'large'], S.dvdSize, d) }); api.milkSet(S).catch(() => {}); } },
     { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
     { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
     { k: 'quality', label: 'SHARPNESS', tip: 'Lower is lighter on the computer (useful on a 4K projector).', get: () => Math.round(S.quality * 100) + '%', step: (d) => { save({ quality: stepOf(QUAL, S.quality, d) }); if (outOpen()) { try { buildViz(); } catch {} } } },
@@ -417,7 +621,12 @@ export async function initMilkLive(webamp, api, media) {
     else if (c === 'out') (outOpen() ? closeOut() : openOut());
     else if (c === 'next') next(false);
     else if (c === 'prev') prev();
+    else if (c === 'cat:xp') setCategory('xp');
+    else if (c === 'cat:rave') setCategory('rave');
+    else if (c === 'cat:xpplus') setCategory('xpplus');
+    else if (c === 'cat:raveplus') setCategory('raveplus');
+    else if (c === 'dvd') setDvd(!S.dvd);
     else if (c === 'black') toggleBlack();
   });
-  window.__milkLive = { open: openPanel, next, prev, media, state: () => ({ wrapped: !!(mk().butterchurn && mk().butterchurn.__minappWrapped), inApp: !!inApp, cur, name: nameOf(cur), level, soundNow, hold, held, black, out: outOpen(), S }) };
+  window.__milkLive = { open: openPanel, openOut, next, prev, media, state: () => ({ wrapped: !!(mk().butterchurn && mk().butterchurn.__minappWrapped), inApp: !!inApp, cur, name: nameOf(cur), level, soundNow, hold, held, black, out: outOpen(), S }) };
 }

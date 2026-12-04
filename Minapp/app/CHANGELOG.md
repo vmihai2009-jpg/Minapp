@@ -1,8 +1,24 @@
 # What's new in Minapp
 
-## 1.9.74
+## 1.9.79
 - Clicks now pass through the empty see-through space around Minapp (between the player, playlist, album panel and Milkdrop panel) to the apps behind it, on Mac and Windows. Only the visible windows catch clicks.
 - Dragging the window can no longer stay "stuck" to the mouse: a drag now also ends by itself if the cursor stops for 4 seconds (the window can't otherwise see a lost mouse-release), and the same for resizing by an edge.
+- Right-click (and Ctrl+click on a Mac) can no longer start dragging the window: on a Mac the click's "button down" can arrive after the menu has opened and was taken for a window grab that never ended. Opening the menu now also cancels any drag.
+
+## 1.9.78
+- New look set RAVE+: plays your VJ video clips (the VJ loops folder) one after another with smooth cross-fades, and makes them react to the music: a flash and a small zoom punch on every kick, colours pushed by the bass, a slow colour drift and a red/cyan split on hard kicks. MENU > Milkdrop looks > Rave+, or LOOK SET in Milkdrop settings. The fade takes as long as BLEND. 3D scenes and clips in RAVE and XP+ now fade in and out too.
+- The bouncing DVD logo is smaller and pixel style by default. Milkdrop settings has LOGO STYLE (PIXEL, CLASSIC, NEON, CHROME, VHS TAPE) and LOGO SIZE (SMALL, MEDIUM, LARGE).
+
+## 1.9.77
+- RAVE (and XP+) now also has live 3D scenes that move with the music: ALIEN TERRAIN (a fly-over of glowing mountains under planets), NEON CORRIDOR (a sci-fi tunnel with light strips) and CIRCUIT CITY (a neon circuit-board city). They show in the Milkdrop window and on the projector output, mixed in with the Rave looks.
+- VJ video loops: put video clips (mp4, mov, webm) in the VJ loops folder and they join the RAVE looks, flashing on the kick. Milkdrop settings > VJ LOOPS opens the folder. Beeple's free VJ loops (Creative Commons, beeple-crap.com/vjloops) are a good start.
+
+## 1.9.76
+- Milkdrop now has two look sets. WINDOWS XP is the classic set you had before. RAVE is new: 35 tunnels, lasers, strobes, neon and kaleidoscope looks for a club night. There is also XP+, which mixes both. Choose a set in MENU > "Milkdrop looks", or in Milkdrop settings (LOOK SET). Rave looks come from the open-source butterchurn-presets collection (MIT licence, by Jordan Berg and the preset authors).
+- New toggle: MENU > "Bouncing DVD logo on the visuals" (also a DVD LOGO line in Milkdrop settings). The logo drifts across the visuals like the old DVD screensaver, takes a new colour at every bounce and flashes when it hits a corner exactly. It shows in the Milkdrop window and in the full-screen output window for the projector.
+
+## 1.9.75
+- Mac: Minapp no longer asks for "record this computer's screen and audio" every time it opens. It now only listens to the system sound when macOS has already allowed it, and asks at most once, when you turn the visualizer on or pick system sound in Milkdrop settings. Without the permission the visualizer uses a generic beat. The Minapp menu shows "Visualizer: allow Minapp to hear the music…" with the steps (switch Minapp on under Screen & System Audio Recording, remove any old duplicate Minapp line, then reopen).
 
 ## 1.9.72
 - Milkdrop for gigs. MENU > "Milkdrop settings…" opens a panel under the player. Click a line to change it (right-click or the mouse wheel goes back): what to LISTEN TO (AUTO, the WHOLE COMPUTER, so Rekordbox or any app moves the visuals, or ONE AUDIO INPUT such as a mixer, a controller's input or a virtual cable), SENSITIVITY, how often a NEW LOOK comes, RANDOM or IN ORDER, BLEND time (0 = hard cut), CHANGE ON A BEAT (switches on the next strong beat, like a drop), only your FAVOURITES, FRAME RATE, SHARPNESS, the look's name on screen, which SCREEN the output goes to and FULL SCREEN or WINDOW. The top line shows what Minapp hears.
