@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.86
+- The player window is back to how it worked in 1.9.70 (the version your playlists worked with), with all of Milkdrop kept: look sets (Windows XP, XP+, Rave, Rave+), VJ clips and transitions, the DVD logo with its look and scale, the projector window, Milkdrop settings and menus.
+- Taken out again: "clicks pass through the empty space around the player" (1.9.74) and two right-click changes to the window (1.9.79, 1.9.83). They reached the Mac for the first time with 1.9.85 and broke the playlists there.
+
 ## 1.9.85
 - Mac: updates since 1.9.77 only reached Minapp's background part; the player window kept loading its old screens and scripts. That is why the new Milkdrop rows (logo look and scale), the Milkdrop right-click menu, the Rave+ transitions and other window changes did not show up. The window now loads the updated files.
 

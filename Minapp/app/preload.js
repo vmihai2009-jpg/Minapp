@@ -3,8 +3,6 @@ contextBridge.exposeInMainWorld('bridge', {
   state: () => ipcRenderer.invoke('spotify:state'),
   cmd: (c, a) => ipcRenderer.invoke('spotify:cmd', c, a),
   size: (w, h, off) => ipcRenderer.send('win:size', w, h, off),
-  hitRects: (r, full) => ipcRenderer.send('win:hits', r, !!full),
-  press: (on) => ipcRenderer.send('win:press', !!on),
   artGet: (url) => ipcRenderer.invoke('art:get', url),
   dragStart: () => ipcRenderer.send('win:dragstart'),
   rescaleStart: (e) => ipcRenderer.send('win:rescale-start', e),
