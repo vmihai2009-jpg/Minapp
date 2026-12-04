@@ -3207,7 +3207,7 @@ function menuItems() {
       { label: 'Stay on top of other windows', type: 'checkbox', checked: readCfg().widgetTop !== false, click: () => { writeCfg({ widgetTop: readCfg().widgetTop === false }); applyOnTop(); buildMenu(); } },
     ] },
     { label: 'Skins', submenu: skinsMenu() },
-    { label: 'Size (or drag the player\'s edges)', submenu: [0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((z) => ({ label: `${z}x`, type: 'radio', checked: z === zoom, click: () => { zoom = z; writeCfg({ zoom, zoomSet: 2 }); applySize(); } })) },
+    { label: 'Size (or drag the left or right edge)', submenu: [0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((z) => ({ label: `${z}x`, type: 'radio', checked: z === zoom, click: () => { zoom = z; writeCfg({ zoom, zoomSet: 2 }); applySize(); } })) },
     { label: 'Pin on top', type: 'checkbox', checked: pinned, click: () => setPinned(!pinned) },
     ] },
     { label: 'Sound', submenu: [
@@ -3350,6 +3350,9 @@ app.whenReady().then(() => {
   if (isWin && !process.env.SKIN_FAKE) { try { psStart(); } catch (e) { log('helper pre-start failed: ' + e.message); } }
   const cfg = readCfg();
   zoom = cfg.zoomSet === 2 && cfg.zoom ? cfg.zoom : 1; // older versions saved a bigger default
+  // 1.9.88: dragging the playlist's bottom edge (meant to make the playlist taller) rescaled the whole app instead, so
+  // anyone who tried it got a giant player: back to normal size once
+  if (!cfg.zoomFix188) { zoom = 1; writeCfg({ zoom: 1, zoomSet: 2, zoomFix188: true }); }
   vizOn = cfg.viz !== false;
   eqPref = cfg.eqPref === 'capture' ? 'capture' : 'apo';
   win = new BrowserWindow({
