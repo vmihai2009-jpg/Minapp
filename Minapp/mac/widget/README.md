@@ -4,7 +4,7 @@ A native WidgetKit widget (small and medium) that shows the real Minapp player p
 clock drawn from the skin's own digit sprites, and previous / play-pause / next buttons.
 Add it with right-click on the desktop > Edit Widgets > Minapp.
 
-- `Host/` – "Minapp Widget.app", a small background app (macOS only lists widgets that ship inside an app). It also asks
+- `Host/` – "Desktop Clock Widget.app", a small background app (macOS only lists widgets that ship inside an app). It also asks
   WidgetKit to redraw when the song or play state changes, and quits when Minapp does.
 - `Extension/` – the widget itself and its button intents.
 - `Shared/` – the state format and the loopback client.

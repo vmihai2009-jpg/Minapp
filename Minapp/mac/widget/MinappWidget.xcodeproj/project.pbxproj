@@ -16,6 +16,7 @@
 		A3DDF331F9A07E0A3F92CF53 = {isa = PBXBuildFile; fileRef = F521E481E0E5BC7AFE57509B; };
 		0F2820BDD1C566CCBAC745E0 = {isa = PBXBuildFile; fileRef = 8574805573E034A9F1C77124; };
 		40032C8F4D3F553104F13371 = {isa = PBXBuildFile; fileRef = 7224446F3EA5D5A8B5BE1CD9; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AAAA0000000000000000B009 = {isa = PBXBuildFile; fileRef = AAAA0000000000000000F009; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -37,8 +38,9 @@
 		8A87EDAB2BF952CBBE2369FD = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Extension/Info.plist"; sourceTree = "<group>"; };
 		D6528E199903B89D20C7E24E = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Host/Host.entitlements"; sourceTree = "<group>"; };
 		0793046CD12DB418149C2B68 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Extension/Extension.entitlements"; sourceTree = "<group>"; };
-		87AB5880F0599E9E143202D0 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Minapp Widget.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		87AB5880F0599E9E143202D0 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Desktop Clock Widget.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		7224446F3EA5D5A8B5BE1CD9 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "MinappWidgetExtension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		AAAA0000000000000000F009 = {isa = PBXFileReference; lastKnownFileType = image.icns; path = "Host/ClockWidget.icns"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -47,12 +49,12 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		63A9F0EA7BB98050796B649E = {isa = PBXGroup; children = (AAAA0000000000000000D001, AAAA0000000000000000F001, AAAA0000000000000000F002, 9E81E7B963C71363E2FB3EEF, F521E481E0E5BC7AFE57509B, A3C8588BBAA4DB3B93C59557, D6528E199903B89D20C7E24E, 8574805573E034A9F1C77124, 8A87EDAB2BF952CBBE2369FD, 0793046CD12DB418149C2B68, F82C06BF29B68F0EB5A72E1D, ); sourceTree = "<group>"; };
+		63A9F0EA7BB98050796B649E = {isa = PBXGroup; children = (AAAA0000000000000000F009, AAAA0000000000000000D001, AAAA0000000000000000F001, AAAA0000000000000000F002, 9E81E7B963C71363E2FB3EEF, F521E481E0E5BC7AFE57509B, A3C8588BBAA4DB3B93C59557, D6528E199903B89D20C7E24E, 8574805573E034A9F1C77124, 8A87EDAB2BF952CBBE2369FD, 0793046CD12DB418149C2B68, F82C06BF29B68F0EB5A72E1D, ); sourceTree = "<group>"; };
 		F82C06BF29B68F0EB5A72E1D = {isa = PBXGroup; children = (87AB5880F0599E9E143202D0, 7224446F3EA5D5A8B5BE1CD9, ); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		F2BEAC489AE2471F4280DFF0 = {isa = PBXNativeTarget; buildConfigurationList = 448C1C256505AEA835D5D4F0; buildPhases = (EE7F144C81948F17D71D7662, 5D050B49E230C4E888B0A8E3, 425893CE4AEDF359C5F0F0D7, ); buildRules = (); dependencies = (2254342BECCEAFBD04538E0A, ); name = MinappWidget; productName = MinappWidget; productReference = 87AB5880F0599E9E143202D0; productType = "com.apple.product-type.application"; };
+		F2BEAC489AE2471F4280DFF0 = {isa = PBXNativeTarget; buildConfigurationList = 448C1C256505AEA835D5D4F0; buildPhases = (EE7F144C81948F17D71D7662, 5D050B49E230C4E888B0A8E3, 425893CE4AEDF359C5F0F0D7, AAAA0000000000000000C009, ); buildRules = (); dependencies = (2254342BECCEAFBD04538E0A, ); name = MinappWidget; productName = MinappWidget; productReference = 87AB5880F0599E9E143202D0; productType = "com.apple.product-type.application"; };
 		3E619C83DFD0065535F5566E = {isa = PBXNativeTarget; buildConfigurationList = D6D410834ACAAE39EEB17FD4; buildPhases = (5880004FD42076377F2E6453, B269F109C563662CBF4CAC72, AAAA0000000000000000C001, ); buildRules = (); dependencies = (); name = MinappWidgetExtension; productName = MinappWidgetExtension; productReference = 7224446F3EA5D5A8B5BE1CD9; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
@@ -62,6 +64,7 @@
 
 /* Begin PBXResourcesBuildPhase section */
 		AAAA0000000000000000C001 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AAAA0000000000000000B001, AAAA0000000000000000B002, ); runOnlyForDeploymentPostprocessing = 0; };
+		AAAA0000000000000000C009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AAAA0000000000000000B009, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -84,7 +87,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			}; name = Debug; };
 		BBDCF4D6AB23027DA9796913 = {isa = XCBuildConfiguration; buildSettings = {
-				PRODUCT_NAME = "Minapp Widget";
+				PRODUCT_NAME = "Desktop Clock Widget";
 				PRODUCT_BUNDLE_IDENTIFIER = com.minapp.widget;
 				INFOPLIST_FILE = Host/Info.plist;
 				CODE_SIGN_ENTITLEMENTS = Host/Host.entitlements;
@@ -115,7 +118,7 @@
 				ONLY_ACTIVE_ARCH = NO;
 			}; name = Release; };
 		30D880826A31FA71F3EB495E = {isa = XCBuildConfiguration; buildSettings = {
-				PRODUCT_NAME = "Minapp Widget";
+				PRODUCT_NAME = "Desktop Clock Widget";
 				PRODUCT_BUNDLE_IDENTIFIER = com.minapp.widget;
 				INFOPLIST_FILE = Host/Info.plist;
 				CODE_SIGN_ENTITLEMENTS = Host/Host.entitlements;

@@ -5,7 +5,8 @@
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RES="$APP_DIR/Contents/Resources"
 SUP="$HOME/Library/Application Support/Minapp"
-ENGINE_DIR="$SUP/engine"
+# ".noindex" keeps Spotlight out, so Cmd+Space only ever lists the real Minapp app (the engine is an app too)
+ENGINE_DIR="$SUP/engine.noindex"
 ENGINE="$ENGINE_DIR/Minapp.app"
 CACHE="$SUP/downloads"
 EXT="$SUP/app"
@@ -19,6 +20,14 @@ WANT="$(cat "$RES/VERSION" 2>/dev/null || echo 0)"
 # uname -m answers x86_64 when macOS runs this script under Rosetta, so ask the hardware instead
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then ARCH=arm64; else ARCH=x64; fi
 mkdir -p "$SUP" "$CACHE"
+# a copy of this script without Minapp's code beside it must never touch the installed engine
+[ -f "$RES/app/main.js" ] || { osascript -e 'display dialog "This copy of Minapp is incomplete. Open Minapp from your Applications folder." with title "Minapp" buttons {"OK"} default button 1' >/dev/null 2>&1; exit 1; }
+# up to 1.9.86 the engine lived in "engine": move it (unchanged, so macOS keeps its permissions)
+OLD_DIR="$SUP/engine"
+if [ -d "$OLD_DIR/Minapp.app" ] && [ ! -d "$ENGINE_DIR" ]; then
+  if pgrep -f "^$OLD_DIR/Minapp.app/Contents/" >/dev/null 2>&1; then open "$OLD_DIR/Minapp.app"; exit 0; fi
+  mv "$OLD_DIR" "$ENGINE_DIR"
+fi
 
 say() { osascript -e "display dialog \"$1\" with title \"Minapp\" buttons {\"OK\"} default button 1 with icon caution" >/dev/null 2>&1; }
 fail() { stop_wait; say "$1"; exit 1; }
@@ -83,7 +92,7 @@ build_engine() {
       || fail "Minapp could not download Webamp. Check your internet connection (registry.npmjs.org) and open Minapp again."
     mv "$WZIP.part" "$WZIP"
   fi
-  TMP="$ENGINE_DIR.building"; rm -rf "$TMP" "$ENGINE_DIR"; mkdir -p "$TMP/x"
+  TMP="$SUP/engine-building.noindex"; rm -rf "$TMP" "$ENGINE_DIR"; mkdir -p "$TMP/x"
   ditto -x -k "$EZIP" "$TMP/x" || { rm -rf "$EZIP"; fail "The downloaded engine was damaged. Open Minapp again to retry."; }
   mv "$TMP/x/Electron.app" "$TMP/Minapp.app" || fail "Unexpected engine layout."
   E="$TMP/Minapp.app"

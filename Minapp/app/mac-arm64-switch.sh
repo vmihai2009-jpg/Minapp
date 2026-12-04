@@ -3,10 +3,11 @@
 #   mac-arm64-switch.sh build <electronVersion>   prepares the new engine next to the old one, prints "ready"
 #   mac-arm64-switch.sh swap <pid> <open|noopen>  after Minapp (pid) has quit, puts the new engine in place
 SUP="$HOME/Library/Application Support/Minapp"
-ENGINE_DIR="$SUP/engine"
+ENGINE_DIR="$SUP/engine.noindex"
+[ -d "$ENGINE_DIR" ] || ENGINE_DIR="$SUP/engine"
 ENGINE="$ENGINE_DIR/Minapp.app"
 CACHE="$SUP/downloads"
-NEW="$SUP/engine.arm64"
+NEW="$SUP/engine-arm64.noindex"
 LOG() { mkdir -p "$SUP"; echo "$(date '+%Y-%m-%d %H:%M:%S') [arm64-switch] $*" >> "$SUP/bridge.log"; }
 
 # Names the program and its helper processes Minapp (they say "Electron" in Activity Monitor otherwise).
@@ -83,12 +84,12 @@ swap() {
     for _ in $(seq 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
   fi
   for _ in $(seq 25); do pgrep -f "^$ENGINE/Contents/" >/dev/null 2>&1 || break; sleep 0.2; done
-  rm -rf "$ENGINE_DIR.intel-old"
-  mv "$ENGINE_DIR" "$ENGINE_DIR.intel-old" || { LOG "swap: could not move the old engine"; exit 1; }
+  rm -rf "$SUP/engine-intel-old.noindex"
+  mv "$ENGINE_DIR" "$SUP/engine-intel-old.noindex" || { LOG "swap: could not move the old engine"; exit 1; }
   if ! mv "$NEW" "$ENGINE_DIR"; then
-    mv "$ENGINE_DIR.intel-old" "$ENGINE_DIR"; LOG "swap: could not move the new engine in"; exit 1
+    mv "$SUP/engine-intel-old.noindex" "$ENGINE_DIR"; LOG "swap: could not move the new engine in"; exit 1
   fi
-  rm -rf "$ENGINE_DIR.intel-old"
+  rm -rf "$SUP/engine-intel-old.noindex"
   LOG "swapped to the native engine"
   # older launchers pick the wrong chip: replace them with the one shipped in this version
   L="$ENGINE/Contents/Resources/app/mac-launcher.sh"
