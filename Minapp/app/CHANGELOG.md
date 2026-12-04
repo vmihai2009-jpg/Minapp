@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.85
+- Mac: updates since 1.9.77 only reached Minapp's background part; the player window kept loading its old screens and scripts. That is why the new Milkdrop rows (logo look and scale), the Milkdrop right-click menu, the Rave+ transitions and other window changes did not show up. The window now loads the updated files.
+
 ## 1.9.84
 - DVD logo: changing its look or size now really shows. In the normal Milkdrop window every size used to come out the same small logo, and at that size the looks were hard to tell apart. There are now five sizes (TINY to HUGE), the pixel look is properly chunky, and NEON and VHS stand out more.
 - Milkdrop settings: LOGO LOOK and LOGO SCALE rows with a live picture of the chosen logo. Changing either one also switches the logo on.
