@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.78
+- New look set RAVE+: plays your VJ video clips (the VJ loops folder) one after another with smooth cross-fades, and makes them react to the music: a flash and a small zoom punch on every kick, colours pushed by the bass, a slow colour drift and a red/cyan split on hard kicks. MENU > Milkdrop looks > Rave+, or LOOK SET in Milkdrop settings. The fade takes as long as BLEND. 3D scenes and clips in RAVE and XP+ now fade in and out too.
+- The bouncing DVD logo is smaller and pixel style by default. Milkdrop settings has LOGO STYLE (PIXEL, CLASSIC, NEON, CHROME, VHS TAPE) and LOGO SIZE (SMALL, MEDIUM, LARGE).
+
 ## 1.9.77
 - RAVE (and XP+) now also has live 3D scenes that move with the music: ALIEN TERRAIN (a fly-over of glowing mountains under planets), NEON CORRIDOR (a sci-fi tunnel with light strips) and CIRCUIT CITY (a neon circuit-board city). They show in the Milkdrop window and on the projector output, mixed in with the Rave looks.
 - VJ video loops: put video clips (mp4, mov, webm) in the VJ loops folder and they join the RAVE looks, flashing on the kick. Milkdrop settings > VJ LOOPS opens the folder. Beeple's free VJ loops (Creative Commons, beeple-crap.com/vjloops) are a good start.

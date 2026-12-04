@@ -46,13 +46,20 @@ col=mix(col,vec3(.05,0.,.08),1.-exp(-d*.08));gl_FragColor=vec4(col,1);}`],
 
 // One drawing layer laid over the Milkdrop picture, in the player window or in the output window.
 // show({kind:'scene', i}) | show({kind:'video', url}) | show(null) to hide; draw(ts, rect, audio) every frame.
-export function layerSurface(doc, win, log, onFail) {
-  const cv = doc.createElement('canvas'), vid = doc.createElement('video');
-  cv.style.cssText = vid.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;background:#000';
-  vid.style.objectFit = 'cover'; vid.muted = true; vid.loop = true; vid.playsInline = true;
-  doc.body.appendChild(cv); doc.body.appendChild(vid);
-  vid.addEventListener('error', () => { if (log) log('loop cannot play: ' + vid.src); if (onFail && item && item.kind === 'video') onFail(item); });
-  let gl = null, buf = null, progs = {}, item = null, t0 = 0;
+export function layerSurface(doc, win, log, onFail, blendSec) {
+  // two video players take turns so one clip can fade into the next; the 3D canvas fades in and out the same way
+  const cv = doc.createElement('canvas');
+  const vids = [doc.createElement('video'), doc.createElement('video')];
+  cv.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;background:#000;opacity:0';
+  for (const v of vids) {
+    v.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;opacity:0;object-fit:cover;background:#000;transform-origin:50% 50%';
+    v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+    v.addEventListener('error', () => { if (!v.getAttribute('src')) return; if (log) log('loop cannot play: ' + v.src); if (onFail && item && item.kind === 'video' && item.url === v.src) onFail(item); });
+  }
+  doc.body.appendChild(cv); vids.forEach((v) => doc.body.appendChild(v));
+  let gl = null, buf = null, progs = {}, item = null, t0 = 0, front = 0, fadeFrom = 0, hueDrift = 0, rect = null;
+  const fade = () => Math.max(0.05, typeof blendSec === 'function' ? blendSec() : 2);
+  const setFade = (el, on) => { el.style.transition = `opacity ${fade()}s ease-in-out`; el.style.opacity = on ? '1' : '0'; };
   function prog(i) {
     if (progs[i] !== undefined) return progs[i];
     const p = gl.createProgram();
@@ -66,21 +73,43 @@ export function layerSurface(doc, win, log, onFail) {
     return progs[i];
   }
   const place = (el, r) => { el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; };
+  function stopVid(v) { setFade(v, false); setTimeout(() => { if (v.style.opacity === '0') { try { v.pause(); } catch {} v.style.display = 'none'; v.removeAttribute('src'); try { v.load(); } catch {} } }, fade() * 1000 + 100); }
   return {
     show(it) {
-      item = it; t0 = 0;
-      if (!it || it.kind !== 'video') { try { vid.pause(); } catch {} vid.style.display = 'none'; vid.removeAttribute('src'); }
-      if (!it || it.kind !== 'scene') cv.style.display = 'none';
-      if (it && it.kind === 'video') { vid.src = it.url; vid.play().catch((e) => log && log('loop failed: ' + e.message)); }
+      const was = item; item = it; t0 = 0;
+      if (it && it.kind === 'video') {
+        // load into the hidden player, start it, then cross-fade once it has a picture
+        const nv = vids[1 - front], ov = vids[front];
+        front = 1 - front;
+        nv.style.display = 'block'; nv.style.opacity = '0'; nv.style.transition = 'none';
+        if (rect) place(nv, rect);
+        nv.src = it.url;
+        const go = () => { nv.removeEventListener('playing', go); if (item !== it) return; setFade(nv, true); if (was && was.kind === 'video') stopVid(ov); if (was && was.kind === 'scene') setFade(cv, false); };
+        nv.addEventListener('playing', go);
+        try { nv.currentTime = 0; } catch {}
+        nv.play().catch((e) => log && log('loop failed: ' + e.message));
+      } else {
+        vids.forEach((v) => { if (v.style.display !== 'none') stopVid(v); });
+        if (it && it.kind === 'scene') { cv.style.display = 'block'; requestAnimationFrame(() => setFade(cv, true)); }
+        else setFade(cv, false);
+      }
     },
     showing: () => item,
     draw(ts, r, a, scale) {
-      if (!item || !r || r.w < 20 || r.h < 20) { cv.style.display = vid.style.display = 'none'; return; }
-      if (item.kind === 'video') {
-        vid.style.display = 'block'; place(vid, r);
-        vid.style.filter = 'brightness(' + (1 + a.K * 0.55).toFixed(2) + ') saturate(' + (1.15 + a.B * 0.4).toFixed(2) + ')';
-        return;
+      if (!r || r.w < 20 || r.h < 20) { cv.style.display = 'none'; vids.forEach((v) => { v.style.display = 'none'; }); return; }
+      rect = r;
+      if ((!item || item.kind !== 'scene') && getComputedStyle(cv).opacity === '0') cv.style.display = 'none';
+      // the reactive part for clips: a punch of light and a small zoom on every kick, colour pushed with the bass,
+      // a slow colour drift, and a red/cyan split on hard kicks
+      hueDrift = (hueDrift + 0.04 + a.B * 0.35) % 360;
+      for (const v of vids) {
+        if (v.style.display === 'none') continue;
+        place(v, r);
+        const k = a.K;
+        v.style.filter = `brightness(${(1 + k * 0.6).toFixed(2)}) contrast(${(1.05 + k * 0.25).toFixed(2)}) saturate(${(1.2 + a.B * 0.6).toFixed(2)}) hue-rotate(${(hueDrift * 0.15 + k * 18).toFixed(1)}deg)` + (k > 0.6 ? ` drop-shadow(${(k * 6).toFixed(1)}px 0 0 rgba(255,0,80,.55)) drop-shadow(${(-k * 6).toFixed(1)}px 0 0 rgba(0,230,255,.55))` : '');
+        v.style.transform = `scale(${(1.02 + k * 0.05 + a.L * 0.04).toFixed(3)})`;
       }
+      if (!item || item.kind !== 'scene') { if (cv.style.display !== 'none') place(cv, r); return; }
       if (!gl) {
         gl = cv.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
         if (!gl) { if (log) log('3d scenes: no WebGL'); item = null; return; }
@@ -98,6 +127,6 @@ export function layerSurface(doc, win, log, onFail) {
       gl.uniform1f(gl.getUniformLocation(p, 'B'), a.B); gl.uniform1f(gl.getUniformLocation(p, 'L'), a.L); gl.uniform1f(gl.getUniformLocation(p, 'K'), a.K);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    remove() { try { vid.pause(); } catch {} cv.remove(); vid.remove(); },
+    remove() { vids.forEach((v) => { try { v.pause(); } catch {} v.remove(); }); cv.remove(); },
   };
 }
