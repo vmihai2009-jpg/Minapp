@@ -347,9 +347,21 @@
         if (loud >= 6) { stopCapture(); api.eqMessage('The sound was feeding back on itself (a loud squeal), so the equalizer was stopped.'); }
       }, 250);
     } else {
-      // listen-only: through a gain stage, so Milkdrop settings > SENSITIVITY can lift a quiet input (or tame a hot one)
-      gain = ctx.createGain(); gain.gain.value = window.__vizSens || 1;
+      // listen-only: through a gain stage, so Milkdrop settings > SENSITIVITY can lift a quiet input; the lift stops short of
+      // clipping (a loud input boosted 4 times turns into a flat, clipped signal that looks the same all the time)
+      gain = ctx.createGain(); gain.gain.value = 1;
       src.connect(gain); gain.connect(media._analyser);
+      const pre = ctx.createAnalyser(); pre.fftSize = 2048; src.connect(pre);
+      const pb = new Float32Array(pre.fftSize);
+      let pk = 0.2;
+      guard = setInterval(() => {
+        pre.getFloatTimeDomainData(pb);
+        let top = 0; for (let i = 0; i < pb.length; i++) { const x = pb[i] < 0 ? -pb[i] : pb[i]; if (x > top) top = x; }
+        if (top < 0.002) return; // silence: keep the last setting
+        pk = Math.max(top, pk * 0.985); // the recent loudest moment, let go over a few seconds
+        const want = Math.max(0.1, Math.min(window.__vizSens || 1, 0.9 / pk));
+        try { gain.gain.setTargetAtTime(want, ctx.currentTime, 0.08); } catch { gain.gain.value = want; }
+      }, 100);
     }
     stream.getAudioTracks()[0].addEventListener('ended', () => { if (cap && cap.stream === stream) { stopCapture(); api.capLost('stream ended'); } });
     cap = { kind: mode.kind, stream, src, gain, tap, guard, quiet: 0, mode };
@@ -357,7 +369,7 @@
   // called by the main process (with a user gesture, which screen/audio capture requires)
   window.__audioState = () => (cap ? cap.kind : null);
   window.__audioInfo = () => ({ kind: cap ? cap.kind : null, src: cap && cap.mode ? cap.mode.src : null, fake: !!(synth || (cap && cap.useSynth)) });
-  window.__setVizSens = (v) => { window.__vizSens = v; try { if (cap && cap.gain) cap.gain.gain.value = v; } catch {} };
+  window.__setVizSens = (v) => { window.__vizSens = v; }; // read by the levelling stage above
   window.__audioApply = async (mode) => {
     stopCapture();
     if (!mode) return 'off';

@@ -106,10 +106,12 @@ export async function initMilkLive(webamp, api, media) {
   function pool() {
     const all = presets().map((p, i) => i).concat(extras().map((x, k) => X0 + k)).filter(inCat), b = banned(), l = loved();
     let ok = all.filter((i) => !b.has(nameOf(i)));
+    const fast = ok.filter((i) => !slow.has(i)); if (fast.length >= 5) ok = fast; // looks too heavy for this computer
     if (S.pool === 'loved') { const only = ok.filter((i) => l.has(nameOf(i))); if (only.length) ok = only; }
     return ok.length ? ok : all;
   }
-  let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0;
+  let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0, loading = 0;
+  const slow = new Set(), lookMs = new Map(); // looks that made the picture stutter this session, and each look's frame time
   async function go(i, cut, back) {
     if (i != null && i >= X0) {
       const x = extraOf(i); if (!x) return;
@@ -124,8 +126,12 @@ export async function initMilkLive(webamp, api, media) {
     if (i == null || !presets()[i]) return;
     layerShow(null);
     const ticket = ++goT;
-    let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + e.message); return; }
-    if (!json || ticket !== goT) return;
+    loading = Date.now();
+    let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + nameOf(i) + ': ' + e.message); }
+    if (ticket !== goT) return;
+    loading = 0;
+    // a look that cannot load is left out for this session, and another one comes in a second (never stuck on the old one)
+    if (!json) { slow.add(i); lastChange = Date.now() - Math.max(0, (S.cycleSec || 30) - 1) * 1000; return; }
     if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
     cur = i; lastChange = Date.now();
     blendNow = cut ? 0 : S.blendSec;
@@ -176,7 +182,7 @@ export async function initMilkLive(webamp, api, media) {
   function setDvd(on) { save({ dvd: !!on }); api.milkSet(S).catch(() => {}); flash(on ? 'DVD LOGO ON' : 'DVD LOGO OFF'); paint(); }
 
   // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
-  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, abuf = null, tbuf2 = null;
+  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, audPk = 0.3, audLk = 0.1, abuf = null, tbuf2 = null;
   // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
   function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); next(true); }
   function layerShow(x) {
@@ -191,16 +197,22 @@ export async function initMilkLive(webamp, api, media) {
     if (!abuf || abuf.length !== a.frequencyBinCount) abuf = new Uint8Array(a.frequencyBinCount);
     if (!tbuf2 || tbuf2.length !== a.fftSize) tbuf2 = new Uint8Array(a.fftSize);
     a.getByteFrequencyData(abuf); a.getByteTimeDomainData(tbuf2);
-    let b = 0; for (let i = 1; i <= 6; i++) b += abuf[i]; b = (b / (6 * 255)) * Math.min(2, S.sens);
+    // the input is levelled before it gets here (renderer.js), so the numbers keep their ups and downs at any SENSITIVITY;
+    // B and L are read against their own recent peak, and a kick is a jump over the recent bass
+    let b = 0; for (let i = 1; i <= 6; i++) b += abuf[i]; b /= 6 * 255;
     let sm = 0; for (let i = 0; i < tbuf2.length; i += 4) { const x = (tbuf2[i] - 128) / 128; sm += x * x; }
-    const L = Math.sqrt(sm / (tbuf2.length / 4)) * S.sens;
-    let K = aud.K * 0.9; if (b > 0.45 && b > audBass * 1.25) K = 1;
+    const l = Math.sqrt(sm / (tbuf2.length / 4));
+    audPk = Math.max(b, audPk * 0.997, 0.08); audLk = Math.max(l, audLk * 0.997, 0.02);
+    let K = aud.K * 0.9; if (b > 0.25 && b > audBass * 1.18 && b > audPk * 0.7) K = 1;
     audBass += (b - audBass) * 0.05;
-    aud = { B: Math.min(1, b), L: Math.min(1, L), K };
+    aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K };
     return aud;
   }
+  let inLast = 0;
   function layerInTick(ts) {
     requestAnimationFrame(layerInTick);
+    if (inLast && milkOpen() && !(out && out.viz)) noteFrame(ts - inLast);
+    inLast = ts;
     if (!milkOpen()) { if (layerIn) layerIn.draw(ts, null, aud, 1); return; }
     if (!layerIn && !layerItem) return;
     if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed, () => S.blendSec || 1.5); layerIn.show(layerItem); }
@@ -342,10 +354,27 @@ export async function initMilkLive(webamp, api, media) {
     if (level > 0.004) { lastSound = now; }
     soundNow = now - lastSound < 1500;
     let bass = 0; for (let i = 1; i <= 6; i++) bass += fbuf[i]; bass /= 6 * 255;
-    const beat = bass > 0.45 && bass > bassAvg * 1.3 && now - lastBeat > 280;
+    const beat = bass > 0.25 && bass > bassAvg * 1.18 && now - lastBeat > 280;
     bassAvg += (bass - bassAvg) * 0.04;
     if (beat) lastBeat = now;
     return beat;
+  }
+
+  // ----- stutter watch: a look that drops the picture to a crawl on this computer is skipped and left out for the session -----
+  let fw = { look: null, at: 0, n: 0, sum: 0, done: false };
+  function noteFrame(dt) {
+    if (cur == null || cur >= X0 || held && fw.done) return;
+    const now = performance.now();
+    if (fw.look !== cur) { fw = { look: cur, at: now, n: 0, sum: 0, done: false }; return; }
+    if (fw.done || dt > 400 || now - fw.at < 1200) return; // skip the blend and any hidden-window pause
+    fw.n++; fw.sum += dt;
+    if (now - fw.at < 4200 || fw.n < 8) return;
+    fw.done = true;
+    const avg = fw.sum / fw.n; lookMs.set(cur, avg);
+    const others = [...lookMs.entries()].filter(([k]) => k !== cur).map(([, v]) => v).sort((a, b) => a - b);
+    if (others.length < 3) return; // judge only against looks already seen on this computer
+    const typical = others[others.length >> 1];
+    if (avg > 45 && avg > typical * 2) { api.log('milkdrop look too heavy here (' + Math.round(avg) + ' ms a frame): ' + nameOf(cur)); slow.add(cur); next(true); }
   }
 
   // the clock of the looks: change after the set time; with "cut on beat", on the first strong beat after it
@@ -353,6 +382,7 @@ export async function initMilkLive(webamp, api, media) {
     if (held || !S.cycleSec || !presets().length) return;
     const wantOut = out && out.viz, wantIn = milkOpen();
     if (!wantOut && !wantIn) return;
+    if (loading && Date.now() - loading < 5000) return; // the next look is still loading: don't start another over it
     const age = (Date.now() - lastChange) / 1000;
     if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec * 2) next(!!beat); }
     else if (age >= S.cycleSec) next(false);
@@ -431,6 +461,7 @@ export async function initMilkLive(webamp, api, media) {
       out.raf = w.requestAnimationFrame(loop);
       const gap = S.fps >= 60 ? 0 : 1000 / S.fps - 2;
       if (gap && ts - out.last < gap) return;
+      if (out.last) noteFrame(ts - out.last);
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
       if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }

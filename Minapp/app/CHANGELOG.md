@@ -1,5 +1,11 @@
 # What's new in Minapp
 
+## 1.9.90
+- Milkdrop no longer gets stuck on one look. A new look kept being started on top of the one still loading, so neither got shown.
+- 12 Rave looks were taken out: one was blank, ten barely reacted to the music and one was too heavy and made the picture crawl. 24 good ones stay.
+- A look that makes the picture stutter on your computer is skipped and left out until the next start.
+- High SENSITIVITY (like 4X) no longer squashes loud music flat, so the looks keep reacting. Beat cuts, VJ clips and 3D scenes react to the music again.
+
 ## 1.9.88
 - Dragging the playlist's bottom edge down makes the playlist taller again. It was being caught by the invisible "rescale the whole app" strip, so the whole player grew instead.
 - The whole-app rescale is now only on the left and right edges (or MENU > Look > Size).
