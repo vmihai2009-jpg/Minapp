@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.80
+- Clicks now pass through the empty see-through space around Minapp (between the player, playlist, album panel and Milkdrop panel) to the apps behind it, on Mac and Windows. Only the visible windows catch clicks.
+- Dragging the window can no longer stay "stuck" to the mouse: a drag now also ends by itself if the cursor stops for 4 seconds (the window can't otherwise see a lost mouse-release), and the same for resizing by an edge.
+
 ## 1.9.79
 - Fixed: a right-click (or Ctrl+click on a Mac) on the player could leave Minapp stuck following the mouse. Right-click menus now stop any drag before they open, and a Ctrl+click never starts one.
 
