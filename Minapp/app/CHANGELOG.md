@@ -1,5 +1,10 @@
 # What's new in Minapp
 
+## 1.9.88
+- Dragging the playlist's bottom edge down makes the playlist taller again. It was being caught by the invisible "rescale the whole app" strip, so the whole player grew instead.
+- The whole-app rescale is now only on the left and right edges (or MENU > Look > Size).
+- Minapp goes back to normal size (1x) once, for anyone it had blown up.
+
 ## 1.9.87
 - Fixed: Minapp's window could grow (when the playlist was made taller, a menu opened, or the equalizer was shown) but never shrink back, leaving a big empty area under the player. It now always fits what is shown. The invisible edges you drag to rescale were being measured as part of the content.
 
