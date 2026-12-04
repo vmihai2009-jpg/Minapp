@@ -1,6 +1,9 @@
 # What's new in Minapp
 
 ## 1.9.80
+- The DVD logo's look is now also in the MENU: "DVD logo look" (Pixel, Classic, Neon, Chrome, VHS tape; Small, Medium, Large). Picking one turns the logo on. In Milkdrop settings, LOGO STYLE and LOGO SIZE are always shown now (before, only while the logo was on).
+
+## 1.9.80
 - Clicks now pass through the empty see-through space around Minapp (between the player, playlist, album panel and Milkdrop panel) to the apps behind it, on Mac and Windows. Only the visible windows catch clicks.
 - Dragging the window can no longer stay "stuck" to the mouse: a drag now also ends by itself if the cursor stops for 4 seconds (the window can't otherwise see a lost mouse-release), and the same for resizing by an edge.
 
