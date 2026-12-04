@@ -505,7 +505,7 @@ ipcMain.handle('milk:set', (_e, patch) => {
   for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
   const next = { ...before, ...clean };
   writeCfg({ milk: next });
-  if (before.category !== next.category || before.dvd !== next.dvd) { try { buildMenu(); } catch {} }
+  if (['category', 'dvd', 'dvdStyle', 'dvdSize'].some((k) => before[k] !== next[k])) { try { buildMenu(); } catch {} }
   if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; if (next.input === 'system') capExplicit = true; applyAudio(); }
   return next;
 });
@@ -3151,6 +3151,11 @@ function menuItems() {
       { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
     ] },
     { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
+    { label: 'DVD logo look', submenu: [
+      ...[['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']].map(([k, label]) => ({ label, type: 'radio', checked: (milkCfg().dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })),
+      { type: 'separator' },
+      ...[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([k, label]) => ({ label, type: 'radio', checked: (milkCfg().dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })),
+    ] },
     { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
