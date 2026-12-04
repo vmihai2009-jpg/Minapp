@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.79
+- Fixed: a right-click (or Ctrl+click on a Mac) on the player could leave Minapp stuck following the mouse. Right-click menus now stop any drag before they open, and a Ctrl+click never starts one.
+
 ## 1.9.78
 - New look set RAVE+: plays your VJ video clips (the VJ loops folder) one after another with smooth cross-fades, and makes them react to the music: a flash and a small zoom punch on every kick, colours pushed by the bass, a slow colour drift and a red/cyan split on hard kicks. MENU > Milkdrop looks > Rave+, or LOOK SET in Milkdrop settings. The fade takes as long as BLEND. 3D scenes and clips in RAVE and XP+ now fade in and out too.
 - The bouncing DVD logo is smaller and pixel style by default. Milkdrop settings has LOGO STYLE (PIXEL, CLASSIC, NEON, CHROME, VHS TAPE) and LOGO SIZE (SMALL, MEDIUM, LARGE).

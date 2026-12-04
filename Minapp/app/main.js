@@ -2016,7 +2016,8 @@ async function listsPlay(kind, id, name, preTo) {
         ...targets.map((x) => ({ label: (['spotify', 'youtube', 'soundcloud'].includes(x) ? 'Copy to ' : '') + labels[x], click: pick(x) }))];
       if (group === 'spotify' && !readCfg().expOn) items.push({ type: 'separator' }, { label: 'Unlock experimental options…', click: () => { picked = true; resolve(null); experimentalMenu(); } });
       items.push({ type: 'separator' }, { label: 'Cancel', click: pick(null) });
-      Menu.buildFromTemplate(items).popup({ window: win, callback: () => { if (!picked) resolve(null); } });
+      stopDrags(); menuAt = Date.now();
+      Menu.buildFromTemplate(items).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); if (!picked) resolve(null); } });
     });
     if (!to) { if (preTo) dialog.showMessageBox(win, { message: 'That list is already on ' + ({ spotify: 'Spotify', youtube: 'YouTube', soundcloud: 'SoundCloud' }[preTo] || 'that service') }); return; }
     if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) { const r = await sendToCrate([{ kind: k, id, name: nm }]); if (r.sent) openCrate(); return; } await exportCsv(k, id, nm); return; }
@@ -2813,7 +2814,7 @@ ipcMain.handle('art:get', async (_e, url) => {
 // Dragging uses the cursor position instead of CSS drag regions (so menus stay clickable).
 // setBounds with the original size avoids the Windows high-DPI bug where setPosition makes the window grow.
 // The window snaps to screen edges like classic Winamp.
-let dragTimer = null, rescaleTimer = null;
+let dragTimer = null, rescaleTimer = null, menuAt = 0; // menuAt: when a right-click menu last opened or closed
 function snapPos(x, y, w, h) {
   if (readCfg().snap === false) return [x, y];
   const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) }).workArea, T = 14;
@@ -2827,7 +2828,7 @@ function stopDrags() {
   if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); }
 }
 ipcMain.on('win:dragstart', () => {
-  if (!win) return;
+  if (!win || Date.now() - menuAt < 700) return;
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; } // a leftover drag is dropped, never doubled
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds();
   const t0 = Date.now();
@@ -3198,8 +3199,11 @@ ipcMain.handle('menu:items', () => {
   try { return walk(menuItems()); } catch (e) { log('menu items error: ' + e.message); return []; }
 });
 ipcMain.on('menu:pick', (_e, id) => { const f = menuClicks[id]; if (typeof f === 'function') { try { f({}, win); } catch (e) { log('menu pick error: ' + e.message); } } });
+// a right-click menu swallows the mouse release on a Mac, so any drag is stopped before it opens and a drag that is
+// asked for right around it (a Ctrl+click is a left button press that also opens the menu) is ignored
 ipcMain.on('menu:show', () => {
-  if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win });
+  stopDrags(); menuAt = Date.now();
+  if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); } });
 });
 
 function buildMenu() {

@@ -221,7 +221,7 @@
     // any of the skin's title bars (player, equalizer, playlist, Milkdrop) moves the whole of Minapp. Webamp's own
     // dragging used to move just that one window inside ours, where it was snapped straight back: the "glitch"
     const grab = widgetMode === 'small' ? e.target.closest('#main-window') && !e.target.closest('#time, #visualizer') : (e.target.closest('#title-bar') || (e.target.classList && e.target.classList.contains('draggable') && e.target.closest('#webamp') ? e.target : null));
-    if (e.button !== 0 || !grab || e.target.closest('#option, #minimize, #shade, #close, #playlist-close-button, #playlist-shade-button, #equalizer-close, #equalizer-shade, .gen-close, button, input, [role=button]')) return;
+    if (e.button !== 0 || e.ctrlKey || (e.buttons & ~1) || !grab || e.target.closest('#option, #minimize, #shade, #close, #playlist-close-button, #playlist-shade-button, #equalizer-close, #equalizer-shade, .gen-close, button, input, [role=button]')) return;
     e.stopPropagation();
     api.dragStart();
   }, true);
