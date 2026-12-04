@@ -110,13 +110,17 @@ export async function initMilkLive(webamp, api, media) {
     if (S.pool === 'loved') { const only = ok.filter((i) => l.has(nameOf(i))); if (only.length) ok = only; }
     return ok.length ? ok : all;
   }
-  let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0, loading = 0;
+  let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0, loading = 0, why = 'first look', stallLogged = -1;
+  // a short diary in bridge.log (look changes and anything that holds the clock up), to find out what happens on a real gig
+  const mlog = (m) => { try { api.log('milkdrop ' + m); } catch {} };
+  const ageNow = () => ((Date.now() - lastChange) / 1000).toFixed(1);
   const slow = new Set(), lookMs = new Map(); // looks that made the picture stutter this session, and each look's frame time
   async function go(i, cut, back) {
     if (i != null && i >= X0) {
       const x = extraOf(i); if (!x) return;
       ++goT;
       if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
+      mlog('look ' + x.name + ' (' + why + ', after ' + ageNow() + ' s)'); why = 'menu, key or set change';
       cur = i; lastChange = Date.now();
       layerShow(x);
       if (out && out.viz && S.names) { try { out.viz.launchSongTitleAnim(x.name); } catch {} }
@@ -125,14 +129,15 @@ export async function initMilkLive(webamp, api, media) {
     }
     if (i == null || !presets()[i]) return;
     layerShow(null);
-    const ticket = ++goT;
+    const ticket = ++goT, t0 = Date.now(), why0 = why, age0 = ageNow(); why = 'menu, key or set change';
     loading = Date.now();
     let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + nameOf(i) + ': ' + e.message); }
-    if (ticket !== goT) return;
+    if (ticket !== goT) { mlog('look ' + nameOf(i) + ' replaced while loading'); return; }
     loading = 0;
     // a look that cannot load is left out for this session, and another one comes in a second (never stuck on the old one)
-    if (!json) { slow.add(i); lastChange = Date.now() - Math.max(0, (S.cycleSec || 30) - 1) * 1000; return; }
+    if (!json) { mlog('look could not load: ' + nameOf(i)); slow.add(i); lastChange = Date.now() - Math.max(0, (S.cycleSec || 30) - 1) * 1000; return; }
     if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
+    mlog('look ' + nameOf(i) + ' (' + why0 + ', after ' + age0 + ' s, loaded in ' + (Date.now() - t0) + ' ms)');
     cur = i; lastChange = Date.now();
     blendNow = cut ? 0 : S.blendSec;
     selfSelect = true;
@@ -184,7 +189,7 @@ export async function initMilkLive(webamp, api, media) {
   // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
   let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, audPk = 0.3, audLk = 0.1, abuf = null, tbuf2 = null;
   // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
-  function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); next(true); }
+  function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); why = 'clip failed, skipped'; next(true); }
   function layerShow(x) {
     layerItem = x;
     if (layerIn) layerIn.show(x);
@@ -341,6 +346,7 @@ export async function initMilkLive(webamp, api, media) {
   requestAnimationFrame(dvdInTick);
 
   // ----- what is heard: level, beat, sound present -----
+  let kickAn = null, kickHist = [], kickPrev = 0;
   let tbuf = null, fbuf = null, level = 0, bassAvg = 0.2, lastBeat = 0, lastSound = 0, soundNow = false;
   function listen() {
     const a = media._analyser;
@@ -354,9 +360,17 @@ export async function initMilkLive(webamp, api, media) {
     if (level > 0.004) { lastSound = now; }
     soundNow = now - lastSound < 1500;
     let bass = 0; for (let i = 1; i <= 6; i++) bass += fbuf[i]; bass /= 6 * 255;
-    const beat = bass > 0.25 && bass > bassAvg * 1.18 && now - lastBeat > 280;
     bassAvg += (bass - bassAvg) * 0.04;
-    if (beat) lastBeat = now;
+    // the beat: a jump in the low end against the last 1.5 s. Read from a quick analyser of its own (the shared one is
+    // smoothed and its bass sits at the top of its scale with loud music, so kicks over a running bass line were missed)
+    if (!kickAn || kickAn.src !== a) { try { const k = a.context.createAnalyser(); k.fftSize = 1024; k.smoothingTimeConstant = 0.2; a.connect(k); kickAn = { node: k, src: a, buf: new Float32Array(k.frequencyBinCount) }; } catch { kickAn = null; return false; } }
+    kickAn.node.getFloatFrequencyData(kickAn.buf);
+    let e = 0; for (let i = 1; i <= 4; i++) e += Math.pow(10, kickAn.buf[i] / 10); e /= 4;
+    const m = kickHist.length ? kickHist.reduce((x, y) => x + y, 0) / kickHist.length : e;
+    kickHist.push(e); if (kickHist.length > 25) kickHist.shift();
+    const beat = e > 1e-7 && e > m * 2.5 && e > kickPrev && now - lastBeat > 280;
+    kickPrev = e;
+    if (beat) { lastBeat = now; aud.K = 1; }
     return beat;
   }
 
@@ -374,18 +388,24 @@ export async function initMilkLive(webamp, api, media) {
     const others = [...lookMs.entries()].filter(([k]) => k !== cur).map(([, v]) => v).sort((a, b) => a - b);
     if (others.length < 3) return; // judge only against looks already seen on this computer
     const typical = others[others.length >> 1];
-    if (avg > 45 && avg > typical * 2) { api.log('milkdrop look too heavy here (' + Math.round(avg) + ' ms a frame): ' + nameOf(cur)); slow.add(cur); next(true); }
+    if (avg > 45 && avg > typical * 2) { api.log('milkdrop look too heavy here (' + Math.round(avg) + ' ms a frame): ' + nameOf(cur)); slow.add(cur); why = 'too heavy, skipped'; next(true); }
   }
 
   // the clock of the looks: change after the set time; with "cut on beat", on the first strong beat after it
-  function clockTick(beat) {
+  let lastTick = 0;
+  function clockTick(beat, src) {
+    const now = Date.now();
+    if (src !== 'out' && lastTick && now - lastTick > 1500) mlog('clock was asleep for ' + ((now - lastTick) / 1000).toFixed(1) + ' s');
+    if (src !== 'out') lastTick = now;
+    const age = (now - lastChange) / 1000;
+    if (S.cycleSec && age > S.cycleSec + 4 && stallLogged !== cur) { stallLogged = cur; mlog('look overstays: ' + nameOf(cur) + ' ' + age.toFixed(1) + ' s; held=' + held + ' loading=' + (loading ? now - loading : 0) + ' out=' + !!(out && out.viz) + ' in=' + milkOpen() + ' beatcut=' + S.hardCut + ' every=' + S.cycleSec + ' looks=' + presets().length + ' pool=' + pool().length); }
     if (held || !S.cycleSec || !presets().length) return;
     const wantOut = out && out.viz, wantIn = milkOpen();
     if (!wantOut && !wantIn) return;
-    if (loading && Date.now() - loading < 5000) return; // the next look is still loading: don't start another over it
-    const age = (Date.now() - lastChange) / 1000;
-    if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec * 2) next(!!beat); }
-    else if (age >= S.cycleSec) next(false);
+    if (loading && now - loading < 5000) return; // the next look is still loading: don't start another over it
+    // with CHANGE ON A BEAT: on the first beat after the set time, and never more than 1.5 s late if no beat comes
+    if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec + 1.5) { why = beat ? 'beat' : 'clock, no beat'; next(true); } }
+    else if (age >= S.cycleSec) { why = 'clock'; next(false); }
   }
 
   // Webamp only draws Milkdrop while its player "plays". When another app (Rekordbox) makes the sound and Minapp itself is
@@ -462,6 +482,7 @@ export async function initMilkLive(webamp, api, media) {
       const gap = S.fps >= 60 ? 0 : 1000 / S.fps - 2;
       if (gap && ts - out.last < gap) return;
       if (out.last) noteFrame(ts - out.last);
+      if (!out.tickAt || ts - out.tickAt > 250) { out.tickAt = ts; if (Date.now() - lastTick > 400) clockTick(false, 'out'); }
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
       if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
@@ -490,7 +511,9 @@ export async function initMilkLive(webamp, api, media) {
   }
 
   // timers
-  setInterval(() => { const beat = listen(); keepAlive(); clockTick(beat); }, 60);
+  let tickErr = '';
+  const tickTry = (f) => { try { return f(); } catch (e) { if (tickErr !== e.message) { tickErr = e.message; mlog('timer error: ' + e.message); } } };
+  setInterval(() => { const beat = tickTry(listen); tickTry(keepAlive); tickTry(() => clockTick(beat)); }, 60);
 
   // ----- audio inputs -----
   let devices = [];
@@ -519,7 +542,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'cycle', label: 'NEW LOOK EVERY', tip: 'How long a look stays on screen. HOLD keeps the same look until you change it.', get: () => (S.cycleSec ? S.cycleSec + ' SECONDS' : 'HOLD'), step: (d) => { save({ cycleSec: stepOf(CYCLES, S.cycleSec, d) }); lastChange = Date.now(); } },
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
-    { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
+    { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop), at most 1.5 s late. OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
     { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },

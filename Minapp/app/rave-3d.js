@@ -135,6 +135,8 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
           if (was && was.kind === 'video') stopVid(ov, true); if (was && was.kind === 'scene') setFade(cv, false);
         };
         nv.addEventListener('playing', go);
+        // a clip that never starts (stalled or unreadable) would leave the old picture up for the whole look: skip it
+        setTimeout(() => { if (item === it && nv.src && (nv.paused || nv.readyState < 3) && getComputedStyle(nv).opacity === '0') { if (log) log('milkdrop clip did not start in 4 s: ' + it.url.split('/').pop()); if (onFail) onFail(it); } }, 4000);
         try { nv.currentTime = 0; } catch {}
         nv.play().catch((e) => log && log('loop failed: ' + e.message));
       } else {
