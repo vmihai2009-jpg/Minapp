@@ -1,6 +1,6 @@
 # What's new in Minapp
 
-## 1.9.80
+## 1.9.81
 - The DVD logo's look is now also in the MENU: "DVD logo look" (Pixel, Classic, Neon, Chrome, VHS tape; Small, Medium, Large). Picking one turns the logo on. In Milkdrop settings, LOGO STYLE and LOGO SIZE are always shown now (before, only while the logo was on).
 
 ## 1.9.80
