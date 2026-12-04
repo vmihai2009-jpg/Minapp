@@ -235,6 +235,16 @@
   // The drag must end no matter what: the mouse-up can be lost when Milkdrop or a skin change rebuilds the windows, so we
   // listen in the capture phase (nothing can swallow it), on every kind of release, and release when the mouse is seen
   // moving with no button held (the safety net).
+  // A right-click or Ctrl+click on the skin must never reach Webamp: it would start Webamp's own window drag, and the menu that
+  // opens swallows the mouse release on a Mac, so the windows then follow the cursor until the next click.
+  document.addEventListener('mousedown', (e) => {
+    if ((e.button !== 0 || e.ctrlKey) && e.target.closest && e.target.closest('#webamp, #main-window, #equalizer-window, #playlist-window, #milkdrop-window') && !e.target.closest('#playlist-view')) e.stopPropagation();
+  }, true);
+  // fake the release a menu swallowed, so anything still waiting for it (Webamp's drag, ours) lets go
+  const releaseMouse = () => {
+    for (const t of [document, window]) { try { t.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, buttons: 0 })); } catch {} }
+  };
+  api.onRelease && api.onRelease(releaseMouse);
   let btnDown = false;
   const endDrags = () => { if (!btnDown) return; btnDown = false; api.dragEnd(); api.rescaleEnd(); api.press(false); };
   window.addEventListener('mousedown', () => { btnDown = true; api.press(true); }, true); // a held button keeps the window clickable even if the cursor strays
@@ -562,7 +572,7 @@
     if (!(e.target.closest && e.target.closest('#option'))) return;
     swallow(e); api.showMenu();
   }, true);
-  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); api.showMenu(); }, true);
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); releaseMouse(); api.showMenu(); }, true);
 
   // show/hide the playlist and equalizer windows (the menu uses the skin's own PL / EQ buttons)
   api.onWindowToggle((id) => {
