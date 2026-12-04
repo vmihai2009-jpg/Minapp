@@ -141,7 +141,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!p.length) return;
     let i;
     if (S.order === 'order') { const at = p.indexOf(cur); i = p[(at + 1) % p.length]; }
-    else { const recent = new Set(hist.slice(-Math.min(8, p.length - 1)).concat([cur])); const fresh = p.filter((x) => !recent.has(x)); const from = fresh.length ? fresh : p; i = from[Math.floor(Math.random() * from.length)]; }
+    else { const recent = new Set(hist.slice(-Math.min(8, p.length - 1)).concat([cur])); const fresh = p.filter((x) => !recent.has(x)), notCur = p.filter((x) => x !== cur); const from = fresh.length ? fresh : notCur.length ? notCur : p; i = from[Math.floor(Math.random() * from.length)]; }
     return go(i, cut);
   }
   function prev() { const i = hist.pop(); if (i != null) return go(i, false, true); }
