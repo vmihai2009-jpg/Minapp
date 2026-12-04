@@ -1,9 +1,11 @@
 # What's new in Minapp
 
-## 1.9.79
+## 1.9.80
 - Clicks now pass through the empty see-through space around Minapp (between the player, playlist, album panel and Milkdrop panel) to the apps behind it, on Mac and Windows. Only the visible windows catch clicks.
 - Dragging the window can no longer stay "stuck" to the mouse: a drag now also ends by itself if the cursor stops for 4 seconds (the window can't otherwise see a lost mouse-release), and the same for resizing by an edge.
-- Right-click (and Ctrl+click on a Mac) can no longer start dragging the window: on a Mac the click's "button down" can arrive after the menu has opened and was taken for a window grab that never ended. Opening the menu now also cancels any drag.
+
+## 1.9.79
+- Fixed: a right-click (or Ctrl+click on a Mac) on the player could leave Minapp stuck following the mouse. Right-click menus now stop any drag before they open, and a Ctrl+click never starts one.
 
 ## 1.9.78
 - New look set RAVE+: plays your VJ video clips (the VJ loops folder) one after another with smooth cross-fades, and makes them react to the music: a flash and a small zoom punch on every kick, colours pushed by the bass, a slow colour drift and a red/cyan split on hard kicks. MENU > Milkdrop looks > Rave+, or LOOK SET in Milkdrop settings. The fade takes as long as BLEND. 3D scenes and clips in RAVE and XP+ now fade in and out too.
