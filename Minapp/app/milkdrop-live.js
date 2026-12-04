@@ -173,6 +173,8 @@ export async function initMilkLive(webamp, api, media) {
 
   // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
   let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, abuf = null, tbuf2 = null;
+  // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
+  function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); next(true); }
   function layerShow(x) {
     layerItem = x;
     if (layerIn) layerIn.show(x);
@@ -196,7 +198,7 @@ export async function initMilkLive(webamp, api, media) {
   function layerInTick(ts) {
     requestAnimationFrame(layerInTick);
     if (!layerItem || !milkOpen()) { if (layerIn) layerIn.draw(ts, null, aud, 1); return; }
-    if (!layerIn) { layerIn = layerSurface(document, window, api.log); layerIn.show(layerItem); }
+    if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed); layerIn.show(layerItem); }
     const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
     layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
   }
@@ -360,7 +362,7 @@ export async function initMilkLive(webamp, api, media) {
       if (gap && ts - out.last < gap) return;
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
-      if (layerItem) { if (!out.layer) { out.layer = layerSurface(d, w, api.log); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
+      if (layerItem) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
       else if (out.layer) out.layer.draw(ts, null, aud, 1);
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }

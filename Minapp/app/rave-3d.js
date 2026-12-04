@@ -46,11 +46,12 @@ col=mix(col,vec3(.05,0.,.08),1.-exp(-d*.08));gl_FragColor=vec4(col,1);}`],
 
 // One drawing layer laid over the Milkdrop picture, in the player window or in the output window.
 // show({kind:'scene', i}) | show({kind:'video', url}) | show(null) to hide; draw(ts, rect, audio) every frame.
-export function layerSurface(doc, win, log) {
+export function layerSurface(doc, win, log, onFail) {
   const cv = doc.createElement('canvas'), vid = doc.createElement('video');
   cv.style.cssText = vid.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;background:#000';
   vid.style.objectFit = 'cover'; vid.muted = true; vid.loop = true; vid.playsInline = true;
   doc.body.appendChild(cv); doc.body.appendChild(vid);
+  vid.addEventListener('error', () => { if (log) log('loop cannot play: ' + vid.src); if (onFail && item && item.kind === 'video') onFail(item); });
   let gl = null, buf = null, progs = {}, item = null, t0 = 0;
   function prog(i) {
     if (progs[i] !== undefined) return progs[i];
