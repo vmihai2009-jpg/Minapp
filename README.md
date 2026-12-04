@@ -34,3 +34,4 @@ Rebuild the zips with `Minapp/build.sh` (needs `zip` and `node`).
 ## Credits
 
 - Milkdrop "Rave" look set: 35 presets from [butterchurn-presets](https://github.com/jberg/butterchurn-presets) (MIT licence, Copyright (c) 2013-2018 Jordan Berg), made by the Milkdrop preset community (Geiss, Flexi, Martin, Eo.S., Phat, Zylot, Rovastar and others). Rendered by [Butterchurn](https://github.com/jberg/butterchurn) inside Webamp.
+- Milkdrop "Rave" 3D scenes (rave-3d.js) are written for Minapp. Suggested VJ loops: [Beeple's free VJ clips](https://www.beeple-crap.com/vjloops), released under Creative Commons for any use.
