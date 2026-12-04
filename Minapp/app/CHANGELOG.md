@@ -1,5 +1,13 @@
 # What's new in Minapp
 
+## 1.9.84
+- DVD logo: changing its look or size now really shows. In the normal Milkdrop window every size used to come out the same small logo, and at that size the looks were hard to tell apart. There are now five sizes (TINY to HUGE), the pixel look is properly chunky, and NEON and VHS stand out more.
+- Milkdrop settings: LOGO LOOK and LOGO SCALE rows with a live picture of the chosen logo. Changing either one also switches the logo on.
+- Right-click the Milkdrop window for its own menu: next/previous look, the four look sets (Windows XP, XP+, Rave, Rave+), the DVD logo with its look and scale, the projector window, and the full Minapp menu underneath.
+- Switching look set now shows a look from the new set straight away.
+- RAVE+ starts on one of your clips, not on a 3D scene.
+- Webamp's own 15-second cycling can no longer switch itself back on and wander outside the chosen look set.
+
 ## 1.9.83
 - Fixed: right-clicking Minapp and then moving the mouse (after the menu closed) could drag the windows around until the next click. Right-clicks no longer reach the skin's own window dragging, and when a menu closes the lost mouse release is replayed.
 
