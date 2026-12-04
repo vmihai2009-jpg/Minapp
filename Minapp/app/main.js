@@ -571,7 +571,7 @@ async function runCapture(mode) {
 // Milkdrop settings (menu > Milkdrop settings): what the visuals listen to. 'auto' follows the music source as before;
 // 'system' always listens to everything the computer plays (Rekordbox or any other app); 'device' listens to one audio
 // input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
-const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
 // Mac: listening to the system sound needs "Screen & System Audio Recording". Asking macOS for it pops up a system dialog
 // every time Minapp tries without the permission, so Minapp only tries when it is already granted, or once when the person
@@ -3111,8 +3111,9 @@ function menuItems() {
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
     { label: 'Milkdrop settings…', click: () => milkSend('panel') },
     { label: 'Milkdrop looks', submenu: [
-      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: milkCfg().category === 'xpplus', click: () => milkSend('cat:xpplus') },
+      { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: milkCfg().category === 'raveplus', click: () => milkSend('cat:raveplus') },
       { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
     ] },
     { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
