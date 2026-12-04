@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('bridge', {
   onDownloadProgress: (cb) => ipcRenderer.on('download:progress', (_e, v) => cb(v)),
   downloadCtl: (a) => ipcRenderer.send('download:ctl', a),
   showMenu: () => ipcRenderer.send('menu:show'),
+  onRelease: (cb) => ipcRenderer.on('win:release', () => cb()),
   menuItems: () => ipcRenderer.invoke('menu:items'),
   menuPick: (id) => ipcRenderer.send('menu:pick', id),
   onUpdate: (cb) => ipcRenderer.on('update:available', (_e, v) => cb(v)),

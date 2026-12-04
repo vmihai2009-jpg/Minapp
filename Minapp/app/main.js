@@ -2017,7 +2017,7 @@ async function listsPlay(kind, id, name, preTo) {
       if (group === 'spotify' && !readCfg().expOn) items.push({ type: 'separator' }, { label: 'Unlock experimental options…', click: () => { picked = true; resolve(null); experimentalMenu(); } });
       items.push({ type: 'separator' }, { label: 'Cancel', click: pick(null) });
       stopDrags(); menuAt = Date.now();
-      Menu.buildFromTemplate(items).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); if (!picked) resolve(null); } });
+      Menu.buildFromTemplate(items).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} if (!picked) resolve(null); } });
     });
     if (!to) { if (preTo) dialog.showMessageBox(win, { message: 'That list is already on ' + ({ spotify: 'Spotify', youtube: 'YouTube', soundcloud: 'SoundCloud' }[preTo] || 'that service') }); return; }
     if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) { const r = await sendToCrate([{ kind: k, id, name: nm }]); if (r.sent) openCrate(); return; } await exportCsv(k, id, nm); return; }
@@ -3241,7 +3241,7 @@ ipcMain.on('menu:pick', (_e, id) => { const f = menuClicks[id]; if (typeof f ===
 // asked for right around it (a Ctrl+click is a left button press that also opens the menu) is ignored
 ipcMain.on('menu:show', () => {
   stopDrags(); menuAt = Date.now();
-  if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); } });
+  if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} } });
 });
 
 function buildMenu() {

@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.83
+- Fixed: right-clicking Minapp and then moving the mouse (after the menu closed) could drag the windows around until the next click. Right-clicks no longer reach the skin's own window dragging, and when a menu closes the lost mouse release is replayed.
+
 ## 1.9.82
 - RAVE+ clips now change with a real VJ transition, a different one each time: white flash, zoom-blur, whip pan, glitch slices, spin-in, strobe cuts or a tunnel burst. The length follows BLEND in Milkdrop settings.
 - The random order never picks the look that is already on screen, so the visuals always visibly change.
