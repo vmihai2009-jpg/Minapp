@@ -514,6 +514,19 @@ function screensList() {
   return screen.getAllDisplays().map((d, i) => ({ id: d.id, n: i + 1, w: d.size.width, h: d.size.height, primary: d.id === prim }));
 }
 ipcMain.handle('milk:displays', () => screensList());
+// VJ loops for the RAVE look set: video clips in <Minapp data>/vj-loops (Beeple's free Creative Commons loops, or any clips)
+const loopsDir = () => path.join(app.getPath('userData'), 'vj-loops');
+ipcMain.handle('milk:loops', () => {
+  try {
+    fs.mkdirSync(loopsDir(), { recursive: true });
+    const { pathToFileURL } = require('url');
+    const found = [];
+    const walk = (dir, depth) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory() && depth < 2) walk(f, depth + 1); else if (/\.(mp4|mov|m4v|webm)$/i.test(e.name) && !e.name.startsWith('.')) found.push({ name: e.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase(), url: pathToFileURL(f).href }); } };
+    walk(loopsDir(), 0);
+    return found.sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) { log('loops list failed: ' + e.message); return []; }
+});
+ipcMain.on('milk:loops-open', () => { try { fs.mkdirSync(loopsDir(), { recursive: true }); shell.openPath(loopsDir()); } catch {} });
 function pickDisplay(want) {
   const all = screen.getAllDisplays();
   const hit = all.find((d) => d.id === want);

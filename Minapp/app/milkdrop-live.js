@@ -11,6 +11,7 @@
 // Ideas borrowed (and renamed in plain words): projectM's preset duration, soft/hard cut and beat sensitivity, Butterchurn's
 // blend time and render size, and the VJ-tool habits of an audio-input choice, a gain knob, blackout and a hold button.
 import { setText, textBg } from './download-bar.js';
+import { SCENES, layerSurface } from './rave-3d.js';
 
 export const MILK_DEFAULTS = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false,
   pool: 'all', category: 'xp', dvd: false, fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
@@ -67,7 +68,15 @@ export async function initMilkLive(webamp, api, media) {
 
   // ----- the looks (presets) -----
   const presets = () => mk().presets || [];
-  const nameOf = (i) => (presets()[i] ? presets()[i].name : '');
+  // RAVE also holds looks that are not Milkdrop presets: live 3D scenes and VJ video loops (a folder of clips). They are
+  // numbered from X0 up so they can share the same history, favourites and cycling as the presets.
+  const X0 = 100000;
+  let loops = [];
+  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name })));
+  const extraOf = (i) => (i >= X0 ? extras()[i - X0] : null);
+  async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } }
+  readLoops();
+  const nameOf = (i) => (i >= X0 ? (extraOf(i) || {}).name || '' : presets()[i] ? presets()[i].name : '');
   async function jsonOf(i) {
     const p = presets()[i];
     if (!p) return null;
@@ -92,17 +101,28 @@ export async function initMilkLive(webamp, api, media) {
     }
     if (add.length) store.dispatch({ type: 'GOT_BUTTERCHURN_PRESETS', presets: add });
   }
-  const inCat = (i) => (S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
+  const inCat = (i) => (i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
   const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
   function pool() {
-    const all = presets().map((p, i) => i).filter(inCat), b = banned(), l = loved();
+    const all = presets().map((p, i) => i).concat(extras().map((x, k) => X0 + k)).filter(inCat), b = banned(), l = loved();
     let ok = all.filter((i) => !b.has(nameOf(i)));
     if (S.pool === 'loved') { const only = ok.filter((i) => l.has(nameOf(i))); if (only.length) ok = only; }
     return ok.length ? ok : all;
   }
   let cur = null, hist = [], lastChange = Date.now(), held = false, goT = 0;
   async function go(i, cut, back) {
+    if (i != null && i >= X0) {
+      const x = extraOf(i); if (!x) return;
+      ++goT;
+      if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
+      cur = i; lastChange = Date.now();
+      layerShow(x);
+      if (out && out.viz && S.names) { try { out.viz.launchSongTitleAnim(x.name); } catch {} }
+      paint();
+      return;
+    }
     if (i == null || !presets()[i]) return;
+    layerShow(null);
     const ticket = ++goT;
     let json; try { json = await jsonOf(i); } catch (e) { api.log('milkdrop look failed to load: ' + e.message); return; }
     if (!json || ticket !== goT) return;
@@ -131,7 +151,7 @@ export async function initMilkLive(webamp, api, media) {
     let idx; try { idx = mk().currentPresetIndex; } catch { return; }
     if (idx === lastIdx) return;
     lastIdx = idx;
-    if (!selfSelect && idx != null && idx !== cur) { if (cur != null) hist.push(cur); cur = idx; lastChange = Date.now(); blendNow = S.blendSec; jsonOf(idx).then((j) => { if (out && out.viz && j) { try { out.viz.loadPreset(j, S.blendSec); } catch {} } }).catch(() => {}); paint(); }
+    if (!selfSelect && idx != null && idx !== cur) { if (cur != null) hist.push(cur); cur = idx; layerShow(null); lastChange = Date.now(); blendNow = S.blendSec; jsonOf(idx).then((j) => { if (out && out.viz && j) { try { out.viz.loadPreset(j, S.blendSec); } catch {} } }).catch(() => {}); paint(); }
   });
   const firstLook = setInterval(async () => { // the first look once the list has loaded
     if (!presets().length) return;
@@ -146,9 +166,41 @@ export async function initMilkLive(webamp, api, media) {
     api.milkSet(S).catch(() => {});
     flash(c === 'rave' ? 'RAVE LOOKS' : c === 'xpplus' ? 'XP+ LOOKS' : 'WINDOWS XP LOOKS');
     if (cur == null || !inCat(cur)) next(false);
+    if (c === 'rave' || c === 'xpplus') readLoops();
     paint();
   }
   function setDvd(on) { save({ dvd: !!on }); api.milkSet(S).catch(() => {}); flash(on ? 'DVD LOGO ON' : 'DVD LOGO OFF'); paint(); }
+
+  // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
+  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, abuf = null, tbuf2 = null;
+  function layerShow(x) {
+    layerItem = x;
+    if (layerIn) layerIn.show(x);
+    if (out && out.layer) out.layer.show(x);
+  }
+  function audioNow(ts) { // bass, level and a fading kick, read at most once a frame
+    if (ts === audAt) return aud;
+    audAt = ts;
+    const a = media._analyser; if (!a) return aud;
+    if (!abuf || abuf.length !== a.frequencyBinCount) abuf = new Uint8Array(a.frequencyBinCount);
+    if (!tbuf2 || tbuf2.length !== a.fftSize) tbuf2 = new Uint8Array(a.fftSize);
+    a.getByteFrequencyData(abuf); a.getByteTimeDomainData(tbuf2);
+    let b = 0; for (let i = 1; i <= 6; i++) b += abuf[i]; b = (b / (6 * 255)) * Math.min(2, S.sens);
+    let sm = 0; for (let i = 0; i < tbuf2.length; i += 4) { const x = (tbuf2[i] - 128) / 128; sm += x * x; }
+    const L = Math.sqrt(sm / (tbuf2.length / 4)) * S.sens;
+    let K = aud.K * 0.9; if (b > 0.45 && b > audBass * 1.25) K = 1;
+    audBass += (b - audBass) * 0.05;
+    aud = { B: Math.min(1, b), L: Math.min(1, L), K };
+    return aud;
+  }
+  function layerInTick(ts) {
+    requestAnimationFrame(layerInTick);
+    if (!layerItem || !milkOpen()) { if (layerIn) layerIn.draw(ts, null, aud, 1); return; }
+    if (!layerIn) { layerIn = layerSurface(document, window, api.log); layerIn.show(layerItem); }
+    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
+    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
+  }
+  requestAnimationFrame(layerInTick);
 
   // ----- the bouncing DVD logo: drawn over the visuals, in the Milkdrop window and in the output window -----
   // It moves in a straight line at a steady speed, bounces off the edges and takes a new colour at every bounce; when it
@@ -308,6 +360,8 @@ export async function initMilkLive(webamp, api, media) {
       if (gap && ts - out.last < gap) return;
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
+      if (layerItem) { if (!out.layer) { out.layer = layerSurface(d, w, api.log); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
+      else if (out.layer) out.layer.draw(ts, null, aud, 1);
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
@@ -364,6 +418,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
     { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together.', get: () => ({ rave: 'RAVE', xpplus: 'XP+' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave'], S.category, d)) },
+    { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
     { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
     { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
@@ -507,5 +562,5 @@ export async function initMilkLive(webamp, api, media) {
     else if (c === 'dvd') setDvd(!S.dvd);
     else if (c === 'black') toggleBlack();
   });
-  window.__milkLive = { open: openPanel, next, prev, media, state: () => ({ wrapped: !!(mk().butterchurn && mk().butterchurn.__minappWrapped), inApp: !!inApp, cur, name: nameOf(cur), level, soundNow, hold, held, black, out: outOpen(), S }) };
+  window.__milkLive = { open: openPanel, openOut, next, prev, media, state: () => ({ wrapped: !!(mk().butterchurn && mk().butterchurn.__minappWrapped), inApp: !!inApp, cur, name: nameOf(cur), level, soundNow, hold, held, black, out: outOpen(), S }) };
 }
