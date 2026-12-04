@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.87
+- Fixed: Minapp's window could grow (when the playlist was made taller, a menu opened, or the equalizer was shown) but never shrink back, leaving a big empty area under the player. It now always fits what is shown. The invisible edges you drag to rescale were being measured as part of the content.
+
 ## 1.9.86
 - The player window is back to how it worked in 1.9.70 (the version your playlists worked with), with all of Milkdrop kept: look sets (Windows XP, XP+, Rave, Rave+), VJ clips and transitions, the DVD logo with its look and scale, the projector window, Milkdrop settings and menus.
 - Taken out again: "clicks pass through the empty space around the player" (1.9.74) and two right-click changes to the window (1.9.79, 1.9.83). They reached the Mac for the first time with 1.9.85 and broke the playlists there.

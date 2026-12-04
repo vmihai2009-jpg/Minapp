@@ -189,7 +189,9 @@
     // only the few top-level boxes are measured (cheap); a full-tree scan every tick made the playlist feel laggy
     const els = [...document.querySelectorAll('#main-window, #equalizer-window, #playlist-window, #playlist-window-shade, #milkdrop-window, #dl-panel, #whatsnew-panel, #milk-panel, #album-tab, #info-tab, #lists-tab')];
     for (const c of document.body.children) {
-      if (c.id !== 'app' && !['SCRIPT', 'STYLE'].includes(c.tagName)) els.push(c);
+      // the four invisible resize edges always span the whole window, so measuring them kept the window at its biggest size
+      // ever (it could grow but never shrink back): they are left out, and so are see-through overlays nobody can click
+      if (c.id !== 'app' && !['SCRIPT', 'STYLE'].includes(c.tagName) && !c.classList.contains('mn-edge') && !(!c.id && getComputedStyle(c).pointerEvents === 'none')) els.push(c);
     }
     if (document.querySelector('.context-menu, #webamp-context-menu')) expand(); // menu still open
     let right = 0, bottom = 0;
