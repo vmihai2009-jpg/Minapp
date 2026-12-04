@@ -1,7 +1,7 @@
 # What's new in Minapp
 
 ## 1.9.76
-- Milkdrop now has two look sets. WINDOWS XP is the classic set you had before. RAVE is new: 35 tunnels, lasers, strobes, neon and kaleidoscope looks for a club night. Choose it in MENU > "Milkdrop looks", or in Milkdrop settings (LOOK SET). Rave looks come from the open-source butterchurn-presets collection (MIT licence, by Jordan Berg and the preset authors).
+- Milkdrop now has two look sets. WINDOWS XP is the classic set you had before. RAVE is new: 35 tunnels, lasers, strobes, neon and kaleidoscope looks for a club night. There is also XP+, which mixes both. Choose a set in MENU > "Milkdrop looks", or in Milkdrop settings (LOOK SET). Rave looks come from the open-source butterchurn-presets collection (MIT licence, by Jordan Berg and the preset authors).
 - New toggle: MENU > "Bouncing DVD logo on the visuals" (also a DVD LOGO line in Milkdrop settings). The logo drifts across the visuals like the old DVD screensaver, takes a new colour at every bounce and flashes when it hits a corner exactly. It shows in the Milkdrop window and in the full-screen output window for the projector.
 
 ## 1.9.75

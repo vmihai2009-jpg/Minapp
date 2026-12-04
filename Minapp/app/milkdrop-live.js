@@ -92,7 +92,7 @@ export async function initMilkLive(webamp, api, media) {
     }
     if (add.length) store.dispatch({ type: 'GOT_BUTTERCHURN_PRESETS', presets: add });
   }
-  const inCat = (i) => (S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
+  const inCat = (i) => (S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
   const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
   function pool() {
     const all = presets().map((p, i) => i).filter(inCat), b = banned(), l = loved();
@@ -141,10 +141,10 @@ export async function initMilkLive(webamp, api, media) {
     if (c != null && inCat(c)) { cur = c; lastIdx = c; } else next(true);
   }, 400);
   function setCategory(c) {
-    if (c !== 'xp' && c !== 'rave') return;
+    if (c !== 'xp' && c !== 'rave' && c !== 'xpplus') return;
     save({ category: c });
     api.milkSet(S).catch(() => {});
-    flash(c === 'rave' ? 'RAVE LOOKS' : 'WINDOWS XP LOOKS');
+    flash(c === 'rave' ? 'RAVE LOOKS' : c === 'xpplus' ? 'XP+ LOOKS' : 'WINDOWS XP LOOKS');
     if (cur == null || !inCat(cur)) next(false);
     paint();
   }
@@ -363,7 +363,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
-    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night.', get: () => (S.category === 'rave' ? 'RAVE' : 'WINDOWS XP'), step: () => setCategory(S.category === 'rave' ? 'xp' : 'rave') },
+    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together.', get: () => ({ rave: 'RAVE', xpplus: 'XP+' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave'], S.category, d)) },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
     { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
     { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
@@ -503,6 +503,7 @@ export async function initMilkLive(webamp, api, media) {
     else if (c === 'prev') prev();
     else if (c === 'cat:xp') setCategory('xp');
     else if (c === 'cat:rave') setCategory('rave');
+    else if (c === 'cat:xpplus') setCategory('xpplus');
     else if (c === 'dvd') setDvd(!S.dvd);
     else if (c === 'black') toggleBlack();
   });

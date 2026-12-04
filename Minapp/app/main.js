@@ -3098,7 +3098,8 @@ function menuItems() {
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
     { label: 'Milkdrop settings…', click: () => milkSend('panel') },
     { label: 'Milkdrop looks', submenu: [
-      { label: 'Windows XP', type: 'radio', checked: milkCfg().category !== 'rave', click: () => milkSend('cat:xp') },
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
+      { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: milkCfg().category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
     ] },
     { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
