@@ -14,7 +14,7 @@ const { execFile } = require('child_process');
 
 const PORT = 47831;
 const ALLOWED = new Set(['playpause', 'next', 'previous']);
-const HOST_APPS = ['/Applications/Minapp Widget.app', path.join(os.homedir(), 'Applications', 'Minapp Widget.app')];
+const HOST_APPS = ['Desktop Clock Widget.app', 'Minapp Widget.app'].flatMap((n) => [path.join('/Applications', n), path.join(os.homedir(), 'Applications', n)]);
 let capture = null, frame = null, frameAt = 0, bars = [], secret = null, current = null, doCmd = null, log = () => {};
 
 function loadSecret(file) {

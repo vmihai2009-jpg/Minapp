@@ -16,6 +16,7 @@ echo "Quitting Minapp..."
 # ask politely first (the "is running" test never launches the app), then stop any leftovers of Minapp's own engine
 osascript -e 'if application "Minapp" is running then tell application "Minapp" to quit' >/dev/null 2>&1
 sleep 1
+pkill -f "^$SUP/engine.noindex/Minapp.app/Contents/" 2>/dev/null
 pkill -f "^$SUP/engine/Minapp.app/Contents/" 2>/dev/null
 sleep 1
 
@@ -33,8 +34,10 @@ trash "$HOME/Applications/Minapp.app"
 trash "$HERE/Minapp.app"
 
 echo "Removing the player engine and downloads..."
+trash "$SUP/engine.noindex"
 trash "$SUP/engine"
 trash "$SUP/app"
+trash "$SUP/engine-building.noindex"
 trash "$SUP/engine.building"
 trash "$SUP/downloads"
 rm -f "$SUP/.asked-install"

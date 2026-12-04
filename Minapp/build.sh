@@ -19,10 +19,12 @@ Z="$OUT/Minapp-Windows-v$V.zip"; rm -f "$Z"; (cd "$T" && zip -qrX "$Z" "Minapp-W
 # ---- Mac: Minapp.app (a launcher that builds the branded player on first run) + the uninstaller
 D="$T/Minapp-Mac"; mkdir -p "$D"
 cp -R mac/. "$D"/
+# the source folder is not named .app, so a checkout never shows up (or runs) as a second Minapp
+mv "$D/launcher" "$D/Minapp.app"
 R="$D/Minapp.app/Contents/Resources"
 mkdir -p "$R/app" && cp -R app/. "$R/app/"
 rm -rf "$R/app/node_modules" "$R/app/data" "$R/app/smtc.ps1" "$R/app/skinvol.dll" "$R/app/icon.ico"
-cp "mac/Minapp.app/Contents/MacOS/Minapp" "$R/app/mac-launcher.sh"
+cp "mac/launcher/Contents/MacOS/Minapp" "$R/app/mac-launcher.sh"
 echo "$V" > "$R/VERSION"
 cp "mac/Uninstall Minapp.command" "$R/Uninstall Minapp.command"
 chmod +x "$D/Minapp.app/Contents/MacOS/Minapp" "$D/Uninstall Minapp.command" "$R/Uninstall Minapp.command"

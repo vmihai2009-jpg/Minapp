@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.88
+- Mac: Cmd+Space now lists one "Minapp". The player engine moves to a folder Spotlight does not search (it is moved, not changed, so macOS keeps your permissions). The widget's helper app is now called "Desktop Clock Widget" and has its own icon (it changes when the widget is rebuilt).
+- Mac: an incomplete copy of Minapp (such as one inside a source folder) can no longer replace the installed engine.
+
 ## 1.9.87
 - Fixed: Minapp's window could grow (when the playlist was made taller, a menu opened, or the equalizer was shown) but never shrink back, leaving a big empty area under the player. It now always fits what is shown. The invisible edges you drag to rescale were being measured as part of the content.
 
