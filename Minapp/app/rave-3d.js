@@ -73,7 +73,51 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
     return progs[i];
   }
   const place = (el, r) => { el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; };
-  function stopVid(v) { setFade(v, false); setTimeout(() => { if (v.style.opacity === '0') { try { v.pause(); } catch {} v.style.display = 'none'; v.removeAttribute('src'); try { v.load(); } catch {} } }, fade() * 1000 + 100); }
+  // ----- clip-to-clip transitions: a different one each time -----
+  const flashEl = doc.createElement('div');
+  flashEl.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;opacity:0;background:#fff;mix-blend-mode:screen';
+  doc.body.appendChild(flashEl);
+  const KINDS = ['flash', 'zoom', 'whip', 'glitch', 'spin', 'strobe', 'tunnel'];
+  let lastKind = '';
+  function transition(nv, ov) {
+    let kind; do { kind = KINDS[Math.floor(Math.random() * KINDS.length)]; } while (kind === lastKind);
+    lastKind = kind;
+    const d = Math.max(450, Math.min(2200, fade() * 1000)), E = 'cubic-bezier(.7,0,.3,1)';
+    const an = (el, kf, ms, opt) => { try { return el.animate(kf, { duration: ms, easing: E, fill: 'none', ...(opt || {}) }); } catch { return null; } };
+    nv.style.transition = 'none'; nv.style.opacity = '1';
+    if (ov) { ov.style.transition = 'none'; }
+    const hide = (el) => { if (el) { el.style.opacity = '0'; } };
+    if (kind === 'flash') { // white burst, cut underneath
+      if (rect) place(flashEl, rect); flashEl.style.display = 'block';
+      an(flashEl, [{ opacity: 0 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], d * 0.8).onfinish = () => { flashEl.style.display = 'none'; };
+      an(nv, [{ opacity: 0 }, { opacity: 0, offset: 0.24 }, { opacity: 1, offset: 0.26 }, { opacity: 1 }], d * 0.8, { easing: 'linear' });
+      if (ov) { an(ov, [{ opacity: 1 }, { opacity: 1, offset: 0.24 }, { opacity: 0, offset: 0.26 }, { opacity: 0 }], d * 0.8, { easing: 'linear' }); hide(ov); }
+    } else if (kind === 'zoom') { // zoom-blur through the old clip into the new
+      an(nv, [{ opacity: 0, transform: 'scale(1.8)', filter: 'blur(18px) brightness(2)' }, { opacity: 1, transform: 'scale(1)', filter: 'blur(0) brightness(1)' }], d);
+      if (ov) { an(ov, [{ opacity: 1, transform: 'scale(1)', filter: 'blur(0)' }, { opacity: 0, transform: 'scale(2.4)', filter: 'blur(20px)' }], d); hide(ov); }
+    } else if (kind === 'whip') { // fast whip pan with motion blur
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      an(nv, [{ transform: `translateX(${dir * 100}%)`, filter: 'blur(14px)' }, { transform: 'translateX(0)', filter: 'blur(0)' }], d * 0.7);
+      if (ov) { an(ov, [{ opacity: 1, transform: 'translateX(0)', filter: 'blur(0)' }, { opacity: 1, transform: `translateX(${-dir * 100}%)`, filter: 'blur(14px)' }], d * 0.7); hide(ov); }
+    } else if (kind === 'glitch') { // a few frames of torn, colour-shifted slices, then cut
+      const steps = [];
+      for (let i = 0; i <= 10; i++) { const y = Math.random() * 80, h = 5 + Math.random() * 25, x = (Math.random() - 0.5) * 30; steps.push({ opacity: i < 10 && i % 2 ? 0.2 : 1, transform: `translateX(${i < 10 ? x : 0}px)`, clipPath: i < 10 ? `inset(${y}% 0 ${Math.max(0, 100 - y - h)}% 0)` : 'inset(0 0 0 0)', filter: i < 10 ? `hue-rotate(${Math.random() * 360}deg) saturate(3) contrast(1.6)` : 'none' }); }
+      an(nv, steps, d * 0.6, { easing: 'steps(1, end)' });
+      if (ov) { an(ov, [{ opacity: 1, filter: 'none' }, { opacity: 1, filter: 'hue-rotate(180deg) invert(1)', offset: 0.5 }, { opacity: 0 }], d * 0.6, { easing: 'steps(4, end)' }); hide(ov); }
+    } else if (kind === 'spin') { // the new clip spins in from small
+      an(nv, [{ opacity: 0, transform: 'scale(.3) rotate(-90deg)' }, { opacity: 1, transform: 'scale(1) rotate(0)' }], d);
+      if (ov) { an(ov, [{ opacity: 1, transform: 'scale(1) rotate(0)' }, { opacity: 0, transform: 'scale(1.5) rotate(60deg)' }], d); hide(ov); }
+    } else if (kind === 'strobe') { // hard cuts back and forth, like a strobe
+      const n = 8, kf = []; for (let i = 0; i <= n; i++) kf.push({ opacity: i === n ? 1 : i % 2 ? 1 : 0, filter: i % 2 ? 'brightness(1.8)' : 'brightness(1)' });
+      an(nv, kf, d * 0.7, { easing: 'steps(1, end)' });
+      if (ov) { const k2 = kf.map((f, i) => ({ opacity: i === n ? 0 : i % 2 ? 0 : 1 })); an(ov, k2, d * 0.7, { easing: 'steps(1, end)' }); hide(ov); }
+    } else { // tunnel: the old clip shrinks into the middle and the new one bursts out of it
+      an(nv, [{ opacity: 1, clipPath: 'circle(0% at 50% 50%)', transform: 'scale(1.3)' }, { opacity: 1, clipPath: 'circle(75% at 50% 50%)', transform: 'scale(1)' }], d);
+      if (ov) { an(ov, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0.6, transform: 'scale(.6)' }], d); hide(ov); }
+    }
+    return kind;
+  }
+  function stopVid(v, keepFade) { if (!keepFade) setFade(v, false); else v.style.opacity = '0'; setTimeout(() => { if (v.style.opacity === '0') { try { v.pause(); } catch {} v.style.display = 'none'; v.removeAttribute('src'); try { v.load(); } catch {} } }, fade() * 1000 + 100); }
   return {
     show(it) {
       const was = item; item = it; t0 = 0;
@@ -84,7 +128,12 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
         nv.style.display = 'block'; nv.style.opacity = '0'; nv.style.transition = 'none';
         if (rect) place(nv, rect);
         nv.src = it.url;
-        const go = () => { nv.removeEventListener('playing', go); if (item !== it) return; setFade(nv, true); if (was && was.kind === 'video') stopVid(ov); if (was && was.kind === 'scene') setFade(cv, false); };
+        const go = () => {
+          nv.removeEventListener('playing', go); if (item !== it) return;
+          const from = was && was.kind === 'video' ? ov : was && was.kind === 'scene' ? cv : null;
+          transition(nv, from);
+          if (was && was.kind === 'video') stopVid(ov, true); if (was && was.kind === 'scene') setFade(cv, false);
+        };
         nv.addEventListener('playing', go);
         try { nv.currentTime = 0; } catch {}
         nv.play().catch((e) => log && log('loop failed: ' + e.message));

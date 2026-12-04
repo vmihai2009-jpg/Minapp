@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.82
+- RAVE+ clips now change with a real VJ transition, a different one each time: white flash, zoom-blur, whip pan, glitch slices, spin-in, strobe cuts or a tunnel burst. The length follows BLEND in Milkdrop settings.
+- The random order never picks the look that is already on screen, so the visuals always visibly change.
+
 ## 1.9.81
 - The DVD logo's look is now also in the MENU: "DVD logo look" (Pixel, Classic, Neon, Chrome, VHS tape; Small, Medium, Large). Picking one turns the logo on. In Milkdrop settings, LOGO STYLE and LOGO SIZE are always shown now (before, only while the logo was on).
 
