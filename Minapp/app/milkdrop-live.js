@@ -341,6 +341,7 @@ export async function initMilkLive(webamp, api, media) {
   requestAnimationFrame(dvdInTick);
 
   // ----- what is heard: level, beat, sound present -----
+  let kickAn = null, kickHist = [], kickPrev = 0;
   let tbuf = null, fbuf = null, level = 0, bassAvg = 0.2, lastBeat = 0, lastSound = 0, soundNow = false;
   function listen() {
     const a = media._analyser;
@@ -354,9 +355,17 @@ export async function initMilkLive(webamp, api, media) {
     if (level > 0.004) { lastSound = now; }
     soundNow = now - lastSound < 1500;
     let bass = 0; for (let i = 1; i <= 6; i++) bass += fbuf[i]; bass /= 6 * 255;
-    const beat = bass > 0.25 && bass > bassAvg * 1.18 && now - lastBeat > 280;
     bassAvg += (bass - bassAvg) * 0.04;
-    if (beat) lastBeat = now;
+    // the beat: a jump in the low end against the last 1.5 s. Read from a quick analyser of its own (the shared one is
+    // smoothed and its bass sits at the top of its scale with loud music, so kicks over a running bass line were missed)
+    if (!kickAn || kickAn.src !== a) { try { const k = a.context.createAnalyser(); k.fftSize = 1024; k.smoothingTimeConstant = 0.2; a.connect(k); kickAn = { node: k, src: a, buf: new Float32Array(k.frequencyBinCount) }; } catch { kickAn = null; return false; } }
+    kickAn.node.getFloatFrequencyData(kickAn.buf);
+    let e = 0; for (let i = 1; i <= 4; i++) e += Math.pow(10, kickAn.buf[i] / 10); e /= 4;
+    const m = kickHist.length ? kickHist.reduce((x, y) => x + y, 0) / kickHist.length : e;
+    kickHist.push(e); if (kickHist.length > 25) kickHist.shift();
+    const beat = e > 1e-7 && e > m * 2.5 && e > kickPrev && now - lastBeat > 280;
+    kickPrev = e;
+    if (beat) { lastBeat = now; aud.K = 1; }
     return beat;
   }
 
@@ -384,7 +393,8 @@ export async function initMilkLive(webamp, api, media) {
     if (!wantOut && !wantIn) return;
     if (loading && Date.now() - loading < 5000) return; // the next look is still loading: don't start another over it
     const age = (Date.now() - lastChange) / 1000;
-    if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec * 2) next(!!beat); }
+    // with CHANGE ON A BEAT: on the first beat after the set time, and never more than 1.5 s late if no beat comes
+    if (S.hardCut) { if ((beat && age >= S.cycleSec) || age >= S.cycleSec + 1.5) next(true); }
     else if (age >= S.cycleSec) next(false);
   }
 
@@ -519,7 +529,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'cycle', label: 'NEW LOOK EVERY', tip: 'How long a look stays on screen. HOLD keeps the same look until you change it.', get: () => (S.cycleSec ? S.cycleSec + ' SECONDS' : 'HOLD'), step: (d) => { save({ cycleSec: stepOf(CYCLES, S.cycleSec, d) }); lastChange = Date.now(); } },
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
-    { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop). OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
+    { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop), at most 1.5 s late. OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
     { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },

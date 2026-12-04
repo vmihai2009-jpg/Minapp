@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.91
+- NEW LOOK EVERY now keeps time with CHANGE ON A BEAT on: the look changes on the first beat after the set time, and at most 1.5 seconds late if no beat comes (it used to wait up to twice the time).
+- Beats are picked up much better in music with a bass line that never stops.
+
 ## 1.9.90
 - Milkdrop no longer gets stuck on one look. A new look kept being started on top of the one still loading, so neither got shown.
 - 12 Rave looks were taken out: one was blank, ten barely reacted to the music and one was too heavy and made the picture crawl. 24 good ones stay.
