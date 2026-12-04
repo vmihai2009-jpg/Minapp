@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.76
+- Milkdrop now has two look sets. WINDOWS XP is the classic set you had before. RAVE is new: 35 tunnels, lasers, strobes, neon and kaleidoscope looks for a club night. There is also XP+, which mixes both. Choose a set in MENU > "Milkdrop looks", or in Milkdrop settings (LOOK SET). Rave looks come from the open-source butterchurn-presets collection (MIT licence, by Jordan Berg and the preset authors).
+- New toggle: MENU > "Bouncing DVD logo on the visuals" (also a DVD LOGO line in Milkdrop settings). The logo drifts across the visuals like the old DVD screensaver, takes a new colour at every bounce and flashes when it hits a corner exactly. It shows in the Milkdrop window and in the full-screen output window for the projector.
+
 ## 1.9.75
 - Mac: Minapp no longer asks for "record this computer's screen and audio" every time it opens. It now only listens to the system sound when macOS has already allowed it, and asks at most once, when you turn the visualizer on or pick system sound in Milkdrop settings. Without the permission the visualizer uses a generic beat. The Minapp menu shows "Visualizer: allow Minapp to hear the music…" with the steps (switch Minapp on under Screen & System Audio Recording, remove any old duplicate Minapp line, then reopen).
 

@@ -505,6 +505,7 @@ ipcMain.handle('milk:set', (_e, patch) => {
   for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
   const next = { ...before, ...clean };
   writeCfg({ milk: next });
+  if (before.category !== next.category || before.dvd !== next.dvd) { try { buildMenu(); } catch {} }
   if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; if (next.input === 'system') capExplicit = true; applyAudio(); }
   return next;
 });
@@ -557,7 +558,7 @@ async function runCapture(mode) {
 // Milkdrop settings (menu > Milkdrop settings): what the visuals listen to. 'auto' follows the music source as before;
 // 'system' always listens to everything the computer plays (Rekordbox or any other app); 'device' listens to one audio
 // input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
-const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
 // Mac: listening to the system sound needs "Screen & System Audio Recording". Asking macOS for it pops up a system dialog
 // every time Minapp tries without the permission, so Minapp only tries when it is already granted, or once when the person
@@ -3096,6 +3097,12 @@ function menuItems() {
     { label: 'Equalizer window', click: send('equalizer') },
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
     { label: 'Milkdrop settings…', click: () => milkSend('panel') },
+    { label: 'Milkdrop looks', submenu: [
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
+      { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: milkCfg().category === 'xpplus', click: () => milkSend('cat:xpplus') },
+      { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
+    ] },
+    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
     { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
