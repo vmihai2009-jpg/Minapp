@@ -3079,6 +3079,28 @@ const toggleCfg = (key, dflt) => () => { writeCfg({ [key]: !(readCfg()[key] === 
 const cfgOn = (key, dflt) => (readCfg()[key] === undefined ? dflt : !!readCfg()[key]);
 
 // One list drives the skin's pop-up menu (O button / right-click), the tray icon and the Player menu.
+// the Milkdrop part of the menu; right-clicking the Milkdrop window shows it on its own (own=true), with next/back and the
+// full Minapp menu underneath, so the look sets and the logo options are one click away there
+function milkMenuItems(own) {
+  const m = milkCfg();
+  return [
+    ...(own ? [{ label: 'Next look', click: () => milkSend('next') }, { label: 'Previous look', click: () => milkSend('prev') }, { type: 'separator' }] : []),
+    { label: 'Milkdrop settings…', click: () => milkSend('panel') },
+    { label: 'Milkdrop looks', submenu: [
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(m.category), click: () => milkSend('cat:xp') },
+      { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
+      { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
+      { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
+    ] },
+    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
+    { label: 'DVD logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
+      .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })) },
+    { label: 'DVD logo scale', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
+      .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })) },
+    { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
+    ...(own ? [{ type: 'separator' }, { label: 'Minapp menu', submenu: menuItems() }] : []),
+  ];
+}
 function menuItems() {
   const send = (id) => () => win.webContents.send('window:toggle', id);
   const eqLabel = eqOn
@@ -3143,20 +3165,7 @@ function menuItems() {
     { label: 'Playlist window', click: send('playlist') },
     { label: 'Equalizer window', click: send('equalizer') },
     { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
-    { label: 'Milkdrop settings…', click: () => milkSend('panel') },
-    { label: 'Milkdrop looks', submenu: [
-      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(milkCfg().category), click: () => milkSend('cat:xp') },
-      { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: milkCfg().category === 'xpplus', click: () => milkSend('cat:xpplus') },
-      { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: milkCfg().category === 'raveplus', click: () => milkSend('cat:raveplus') },
-      { label: 'Rave', type: 'radio', checked: milkCfg().category === 'rave', click: () => milkSend('cat:rave') },
-    ] },
-    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!milkCfg().dvd, click: () => milkSend('dvd') },
-    { label: 'DVD logo look', submenu: [
-      ...[['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']].map(([k, label]) => ({ label, type: 'radio', checked: (milkCfg().dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })),
-      { type: 'separator' },
-      ...[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([k, label]) => ({ label, type: 'radio', checked: (milkCfg().dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })),
-    ] },
-    { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
+    ...milkMenuItems(),
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
     { label: 'Album picture', submenu: [
@@ -3239,9 +3248,9 @@ ipcMain.handle('menu:items', () => {
 ipcMain.on('menu:pick', (_e, id) => { const f = menuClicks[id]; if (typeof f === 'function') { try { f({}, win); } catch (e) { log('menu pick error: ' + e.message); } } });
 // a right-click menu swallows the mouse release on a Mac, so any drag is stopped before it opens and a drag that is
 // asked for right around it (a Ctrl+click is a left button press that also opens the menu) is ignored
-ipcMain.on('menu:show', () => {
+ipcMain.on('menu:show', (_e, kind) => {
   stopDrags(); menuAt = Date.now();
-  if (win) Menu.buildFromTemplate(menuItems()).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} } });
+  if (win) Menu.buildFromTemplate(kind === 'milk' ? milkMenuItems(true) : menuItems()).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} } });
 });
 
 function buildMenu() {

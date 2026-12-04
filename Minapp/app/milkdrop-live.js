@@ -75,7 +75,7 @@ export async function initMilkLive(webamp, api, media) {
   const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name })));
   const extraOf = (i) => (i >= X0 ? extras()[i - X0] : null);
   async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } }
-  readLoops();
+  const loopsReady = readLoops();
   const nameOf = (i) => (i >= X0 ? (extraOf(i) || {}).name || '' : presets()[i] ? presets()[i].name : '');
   async function jsonOf(i) {
     const p = presets()[i];
@@ -148,6 +148,9 @@ export async function initMilkLive(webamp, api, media) {
   // a look picked in Webamp's own window (its preset list): the output window follows it
   let lastIdx = null;
   store.subscribe(() => {
+    // Webamp's own 15 s cycling (its right-click menu or the R key can switch it back on) would wander through every set
+    // and fight the NEW LOOK EVERY clock, so it stays off
+    try { if (mk().cycling) { store.dispatch({ type: 'TOGGLE_PRESET_CYCLING' }); return; } } catch {}
     let idx; try { idx = mk().currentPresetIndex; } catch { return; }
     if (idx === lastIdx) return;
     lastIdx = idx;
@@ -157,6 +160,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!presets().length) return;
     clearInterval(firstLook);
     await addRave();
+    await loopsReady; // RAVE+ starts on a clip, not on a 3D scene picked before the clip list arrived
     const c = mk().currentPresetIndex;
     if (c != null && inCat(c)) { cur = c; lastIdx = c; } else next(true);
   }, 400);
@@ -165,7 +169,7 @@ export async function initMilkLive(webamp, api, media) {
     save({ category: c });
     api.milkSet(S).catch(() => {});
     flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)' }[c] || 'WINDOWS XP LOOKS');
-    if (cur == null || !inCat(cur)) next(false);
+    next(false); // always show a look from the new set straight away, so the switch can be seen
     if (c !== 'xp') readLoops().then(() => { if (cur == null || !inCat(cur)) next(false); });
     paint();
   }
@@ -209,7 +213,12 @@ export async function initMilkLive(webamp, api, media) {
   // It moves in a straight line at a steady speed, bounces off the edges and takes a new colour at every bounce; when it
   // hits a corner exactly, it flashes.
   // the logo itself, drawn once per colour/size/style into a small picture (cached) and stamped every frame
-  const DVD_SIZES = { small: 0.075, medium: 0.11, large: 0.17 };
+  // logo width = a share of the Milkdrop picture, but never under a floor: Webamp's own Milkdrop window is only ~275 px wide,
+  // and with the old 48 px floor every size came out the same 48 px there (and every style looked alike at that size)
+  const DVD_SIZES = { tiny: 0.07, small: 0.1, medium: 0.15, large: 0.22, huge: 0.32 };
+  const DVD_MIN = { tiny: 34, small: 48, medium: 70, large: 100, huge: 140 };
+  const DVD_SIZE_KEYS = ['tiny', 'small', 'medium', 'large', 'huge'];
+  const dvdWidth = (w) => Math.min(w * 0.6, Math.max(DVD_MIN[S.dvdSize] || 70, w * (DVD_SIZES[S.dvdSize] || 0.15)));
   const DVD_STYLES = ['pixel', 'classic', 'neon', 'chrome', 'vhs'];
   const DVD_NAMES = { pixel: 'PIXEL', classic: 'CLASSIC', neon: 'NEON', chrome: 'CHROME', vhs: 'VHS TAPE' };
   const sprites = new Map();
@@ -225,14 +234,14 @@ export async function initMilkLive(webamp, api, media) {
     else if (stroke) { c.fillStyle = stroke; c.fillText('VIDEO', w / 2, h * 0.87); }
   }
   function dvdSprite(style, hue, lw, lh, k) {
-    const key = style + '|' + hue + '|' + Math.round(lw);
+    const key = style + '|' + hue + '|' + Math.round(lw) + '|' + k;
     let cv = sprites.get(key);
     if (cv) return cv;
     if (sprites.size > 60) sprites.clear();
     cv = document.createElement('canvas');
     const col = `hsl(${hue} 100% 58%)`;
     if (style === 'pixel') { // drawn tiny, snapped to hard pixels with a dark outline, then blown up without smoothing
-      const pw = 56, ph = Math.round(pw * 0.52);
+      const pw = Math.max(26, Math.min(44, Math.round(lw / 2.6))), ph = Math.round(pw * 0.52); // about 3 screen pixels per logo pixel, so it really looks pixelated
       cv.width = pw; cv.height = ph;
       const c = cv.getContext('2d');
       logoShape(c, pw, ph, '#fff');
@@ -254,7 +263,7 @@ export async function initMilkLive(webamp, api, media) {
       const c = cv.getContext('2d');
       if (style === 'neon') {
         c.shadowColor = col; c.shadowBlur = W * 0.06;
-        logoShape(c, W, H, null, col, Math.max(1.5, W * 0.014));
+        logoShape(c, W, H, null, col, Math.max(2, W * 0.022));
         c.shadowBlur = W * 0.02; logoShape(c, W, H, null, `hsl(${hue} 100% 88%)`, Math.max(1, W * 0.006));
       } else if (style === 'chrome') {
         const gr = c.createLinearGradient(0, 0, 0, H);
@@ -262,7 +271,7 @@ export async function initMilkLive(webamp, api, media) {
         logoShape(c, W, H, gr);
         c.globalCompositeOperation = 'source-atop'; c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 1; logoShape(c, W, H, null, 'rgba(0,0,0,.55)', Math.max(1, W * 0.008));
       } else if (style === 'vhs') { // red and cyan ghosts pulled apart, plus scanlines
-        const off = Math.max(1, W * 0.012);
+        const off = Math.max(2, W * 0.025);
         c.globalCompositeOperation = 'lighter';
         c.save(); c.translate(-off, 0); logoShape(c, W, H, 'rgba(255,0,60,.85)'); c.restore();
         c.save(); c.translate(off, 0); logoShape(c, W, H, 'rgba(0,220,255,.85)'); c.restore();
@@ -288,7 +297,7 @@ export async function initMilkLive(webamp, api, media) {
         const k = Math.min(win.devicePixelRatio || 1, 2), W = Math.round(r.w * k), H = Math.round(r.h * k);
         cv.style.display = 'block'; cv.style.left = r.l + 'px'; cv.style.top = r.t + 'px'; cv.style.width = r.w + 'px'; cv.style.height = r.h + 'px';
         if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-        const lw = Math.max(48, r.w * (DVD_SIZES[S.dvdSize] || 0.11)), lh = lw * 0.52, sp = r.w * 0.13;
+        const lw = dvdWidth(r.w), lh = lw * 0.52, sp = r.w * 0.13;
         const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
         x += dx * sp * dt; y += dy * sp * 0.78 * dt;
         let hx = false, hy = false;
@@ -483,8 +492,8 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
-    { k: 'dvdStyle', label: ' LOGO STYLE', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal) or VHS TAPE (colour ghosts and scanlines).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d) }); api.milkSet(S).catch(() => {}); } },
-    { k: 'dvdSize', label: ' LOGO SIZE', tip: 'How big the DVD logo is.', get: () => String(S.dvdSize || 'medium').toUpperCase(), step: (d) => { save({ dvdSize: stepOf(['small', 'medium', 'large'], S.dvdSize, d) }); api.milkSet(S).catch(() => {}); } },
+    { k: 'dvdStyle', label: ' LOGO LOOK', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal) or VHS TAPE (colour ghosts and scanlines).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); } },
+    { k: 'dvdSize', label: ' LOGO SCALE', tip: 'How big the DVD logo is: TINY, SMALL, MEDIUM, LARGE or HUGE.', get: () => String(S.dvdSize || 'medium').toUpperCase(), step: (d) => { save({ dvdSize: stepOf(DVD_SIZE_KEYS, S.dvdSize, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO ' + S.dvdSize.toUpperCase()); } },
     { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
     { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
     { k: 'quality', label: 'SHARPNESS', tip: 'Lower is lighter on the computer (useful on a 4K projector).', get: () => Math.round(S.quality * 100) + '%', step: (d) => { save({ quality: stepOf(QUAL, S.quality, d) }); if (outOpen()) { try { buildViz(); } catch {} } } },
@@ -543,8 +552,10 @@ export async function initMilkLive(webamp, api, media) {
     layout(); place();
   }
   const rowElems = [];
+  let logoPrev = null;
   function layout() {
     rowElems.forEach((r) => { r.l.remove(); r.v.remove(); }); rowElems.length = 0;
+    if (logoPrev) { logoPrev.remove(); logoPrev = null; }
     panel.querySelectorAll('[data-btn]').forEach((b) => b.remove());
     let top = 45;
     for (const def of rowsDef()) {
@@ -563,6 +574,11 @@ export async function initMilkLive(webamp, api, media) {
       panel.appendChild(l); panel.appendChild(v); panel.appendChild(hit);
       setText(l, def.label);
       rowElems.push({ def, l, v, hit });
+      if (def.k === 'dvdStyle') { // a live picture of the chosen logo look, right of the LOOK and SCALE rows
+        logoPrev = document.createElement('canvas'); logoPrev.width = 96; logoPrev.height = 40;
+        logoPrev.style.cssText = `position:absolute;left:${W - 56}px;top:${top - 1}px;width:48px;height:20px;pointer-events:none`;
+        panel.appendChild(logoPrev);
+      }
       top += ROW;
     }
     top += 4;
@@ -590,6 +606,12 @@ export async function initMilkLive(webamp, api, media) {
   function paint() {
     if (!panel) return;
     for (const r of rowElems) setText(r.v, clip(r.def.get(), 28));
+    if (logoPrev) {
+      const g = logoPrev.getContext('2d'), hue = Math.round(Date.now() / 40) % 360, lw = 44 * Math.max(0.6, Math.min(1, dvdWidth(275) / 100));
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 96, 40); g.setTransform(2, 0, 0, 2, 0, 0);
+      g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
+      g.drawImage(dvdSprite(S.dvdStyle, hue, lw, lw * 0.52, 2), (48 - lw) / 2, (20 - lw * 0.52) / 2, lw, lw * 0.52);
+    }
     setText(extra.state, flashText && Date.now() < flashUntil ? flashText : stateLine());
     setText(extra.now, clip('NOW: ' + (plain(nameOf(cur)) || '...'), 52));
     panel.querySelectorAll('[data-btn]').forEach((b) => {

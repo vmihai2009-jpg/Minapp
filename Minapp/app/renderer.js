@@ -572,7 +572,7 @@
     if (!(e.target.closest && e.target.closest('#option'))) return;
     swallow(e); api.showMenu();
   }, true);
-  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); releaseMouse(); api.showMenu(); }, true);
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('#info-tab .it-body, #playlist-view')) return; swallow(e); releaseMouse(); const gw = e.target.closest && e.target.closest('.gen-window'); api.showMenu(gw && [...gw.querySelectorAll('canvas')].some((c) => c.width > 100) ? 'milk' : undefined); }, true);
 
   // show/hide the playlist and equalizer windows (the menu uses the skin's own PL / EQ buttons)
   api.onWindowToggle((id) => {
