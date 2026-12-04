@@ -65,6 +65,28 @@ let localState = { status: 'closed' }, localList = [], localName = '', localMeta
 const isPlayerSrc = () => source === 'youtube' || source === 'ytmusic' || source === 'local'; // sources played in their own window
 const playerWin = () => (source === 'local' ? localWin : source === 'ytmusic' ? ytmWin : ytWin);
 
+// Pages are loaded from the folder this file is in. On a Mac with an update installed, this file runs from
+// ~/Library/Application Support/Minapp/app while Electron's own app path still points at the engine's older copy, and a bare
+// loadFile('index.html') loaded the OLD page and scripts (only main.js was new). Updates don't carry node_modules, so that
+// folder gets a link to the engine's node_modules; if the link can't be made, the engine's own pages are used as before.
+function pageDir() {
+  if (pageDir.d) return pageDir.d;
+  let d = __dirname;
+  try {
+    const base = app.getAppPath();
+    if (path.resolve(base) !== path.resolve(__dirname) && !fs.existsSync(path.join(__dirname, 'node_modules', 'webamp'))) {
+      const nm = path.join(base, 'node_modules');
+      if (fs.existsSync(path.join(nm, 'webamp'))) {
+        try { fs.rmSync(path.join(__dirname, 'node_modules'), { recursive: true, force: true }); } catch {}
+        fs.symlinkSync(nm, path.join(__dirname, 'node_modules'), 'dir');
+      }
+      if (!fs.existsSync(path.join(__dirname, 'node_modules', 'webamp'))) d = base;
+    }
+  } catch (e) { d = app.getAppPath(); try { log('page folder fallback: ' + e.message); } catch {} }
+  pageDir.d = d;
+  return d;
+}
+const pagePath = (f) => path.join(pageDir(), f);
 const cfgPath = () => path.join(app.getPath('userData'), 'config.json');
 // Settings are read from disk once and kept in memory (menus and polls ask for them constantly); writes go to a
 // temporary file first and are then renamed into place, so a crash or power loss mid-write cannot corrupt them.
@@ -2240,7 +2262,7 @@ function askText({ title, label, placeholder = '', value = '', button = 'OK' }) 
       webPreferences: { preload: path.join(__dirname, 'prompt-preload.js'), contextIsolation: true },
     });
     pw.setMenuBarVisibility(false);
-    pw.loadFile('prompt.html', { query: { t: title, l: label, p: placeholder, v: value, b: button } });
+    pw.loadFile(pagePath('prompt.html'), { query: { t: title, l: label, p: placeholder, v: value, b: button } });
     let done = false;
     const finish = (val) => {
       if (done) return;
@@ -2362,7 +2384,7 @@ async function startLocal(tracks, name, start, scList) {
   if (!localWin) {
     localWin = new BrowserWindow({ show: false, width: 200, height: 100, webPreferences: { preload: path.join(__dirname, 'local-preload.js'), contextIsolation: true, backgroundThrottling: false } });
     localWin.on('closed', () => { localWin = null; localState = { status: 'closed' }; });
-    await localWin.loadFile('local.html');
+    await localWin.loadFile(pagePath('local.html'));
   }
   localWin.webContents.send('local:cmd', 'load', { tracks, start });
   await applyAudio();
@@ -3363,7 +3385,7 @@ app.whenReady().then(() => {
   widget = cfg.widget === 'small' || cfg.widget === 'large' ? cfg.widget : 'off';
   applyOnTop();
   win.setVisibleOnAllWorkspaces(true);
-  win.loadFile('index.html');
+  win.loadFile(pagePath('index.html'));
   win.webContents.on('did-finish-load', () => {
     if (global.__minappExt) { try { fs.rmSync(global.__minappExt, { force: true }); } catch {} }
     applySize();
