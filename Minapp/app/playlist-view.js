@@ -607,14 +607,14 @@ export function initPlaylistView(webamp, api) {
   // ---------- right-click bars (same look as MENU): a playlist on the left, or a song on the right ----------
   // Each bar can open a next bar beside it when a row with a ">" is hovered; long lists (playlists) scroll with the wheel.
   let pops = [], popCtx = null, popPos = { x: 0, y: 0 }, popAt = 0;
-  const PORTS = [['spotify', 'Spotify'], ['youtube', 'YouTube'], ['soundcloud', 'SoundCloud'], ['crate', 'Crate Digger']];
+  const PORTS = [['spotify', 'Spotify'], ['youtube', 'YouTube'], ['soundcloud', 'SoundCloud'], ['crate', 'CrateDigger']];
   const POP_ROWS = 12; // a bar shows at most this many rows, then scrolls
   function listItems(f) {
     const k = f.kind, items = [];
     if (k !== 'local') items.push({ label: 'Download', act: 'download' });
-    items.push({ label: 'Export to Crate Digger', act: 'port-crate' });
-    items.push({ label: 'Generate CSV for Crate Digger', act: 'csv' });
-    items.push({ label: 'Take back from Crate Digger', act: 'crate-remove' }); // removes the file CrateDigger has not imported yet
+    items.push({ label: 'Export to CrateDigger', act: 'port-crate' });
+    items.push({ label: 'Generate CSV for CrateDigger', act: 'csv' });
+    items.push({ label: 'Take back from CrateDigger', act: 'crate-remove' }); // removes the file CrateDigger has not imported yet
     if (k !== 'local') items.push({ label: 'Port playlist', sub: [...PORTS.filter(([p]) => !(p === k || (p === 'youtube' && (k === 'ytmusic' || k === 'ytsaved' || k === 'ytlink')))).map(([p, label]) => ({ label, act: 'port-' + p })), ...(k === 'spotify' ? [{ label: 'Sorted copy (experimental)', act: 'port-sorted' }] : [])] });
     items.push({ label: k === 'local' ? 'Delete playlist...' : k === 'ytsaved' || k === 'ytlink' ? 'Remove from Minapp...' : 'Hide in Minapp...', act: 'delete' });
     return items;
@@ -625,12 +625,12 @@ export function initPlaylistView(webamp, api) {
     const ytl = yt && yt.signedIn ? yt.items.map((p) => ({ label: p.name, act: 'export-youtube', target: p.id })) : null;
     const none = (t) => [{ label: t, off: true }];
     return [
-      { label: 'Export', sub: [
+      { label: 'Add to playlist', sub: [
         { label: 'Spotify', sub: !data ? none('Loading...') : spl && spl.length ? spl : none(sp && sp.status === 'ok' ? 'No playlists' : 'Connect Spotify first') },
         { label: 'YouTube', sub: !data ? none('Loading...') : ytl && ytl.length ? ytl : none(yt && yt.signedIn ? 'No playlists' : 'Sign in to YouTube first') },
       ] },
       { label: 'Download', sub: [{ label: 'YouTube', act: 'download-youtube' }, { label: 'CrateDigger', act: 'download-crate' }] },
-      { label: 'Export playing playlist to Crate Digger', act: 'crate-current' },
+      { label: 'Export playlist to CrateDigger', act: 'crate-current' },
     ];
   }
   function closePop() { popCtx = null; pops.forEach((p) => p.el && p.el.remove()); pops = []; }

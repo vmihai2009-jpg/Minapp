@@ -1740,13 +1740,13 @@ async function sendToCrate(lists) { // lists: [{ kind, id, name }]
 async function currentListSpec() {
   const name = (n, d) => String(n || d).slice(0, 100);
   if (source === 'spotify') {
-    if (!spotCtxNow) return { why: 'Minapp does not know which Spotify playlist is playing. Open it in the playlist window, right-click it and pick Export to Crate Digger.' };
+    if (!spotCtxNow) return { why: 'Minapp does not know which Spotify playlist is playing. Open it in the playlist window, right-click it and pick Export to CrateDigger.' };
     let nm = /:collection$/.test(spotCtxNow) ? 'Spotify Liked songs' : 'Spotify playlist';
     try { const d = await listsAll(false, false); const p = ((d.spotify && d.spotify.items) || []).find((x) => 'spotify:playlist:' + x.id === spotCtxNow); if (p) nm = p.name; } catch {}
     return { kind: 'spotify', id: spotCtxNow, name: nm };
   }
   if (source === 'local') {
-    if (scNow) return { why: 'A SoundCloud list is playing: right-click it in the playlist window and pick Export to Crate Digger.' };
+    if (scNow) return { why: 'A SoundCloud list is playing: right-click it in the playlist window and pick Export to CrateDigger.' };
     return localName ? { kind: 'local', id: localName, name: localName } : { why: 'No playlist is playing.' };
   }
   if (source === 'ytmusic') {
@@ -2090,7 +2090,7 @@ async function listsPlay(kind, id, name, preTo) {
     const what = kind.slice(5), nm = String(name || 'Playlist').slice(0, 100);
     // where to: every service except the one the list comes from
     const group = what === 'spotify' ? 'spotify' : what === 'soundcloud' ? 'soundcloud' : 'youtube';
-    const labels = { spotify: 'Spotify', youtube: 'YouTube (and YT Music)', soundcloud: 'SoundCloud', download: 'Download to this computer (best quality)', sorted: 'A sorted copy on Spotify (experimental)', spotdl: 'Download to this computer (experimental)', crate: 'Export to Crate Digger' };
+    const labels = { spotify: 'Spotify', youtube: 'YouTube (and YT Music)', soundcloud: 'SoundCloud', download: 'Download to this computer (best quality)', sorted: 'A sorted copy on Spotify (experimental)', spotdl: 'Download to this computer (experimental)', crate: 'Export to CrateDigger' };
     const targets = Object.keys(labels).filter((x) => ((x === 'sorted' || x === 'spotdl') ? group === 'spotify' && readCfg().expOn : x === 'crate' ? true : x !== group && (x !== 'download' || group === 'soundcloud')));
     // a drop-down menu at the pointer (not a dialog): every option for this list, experimental ones when unlocked
     const to = preTo && targets.includes(preTo) ? preTo : preTo ? null : await new Promise((resolve) => {
@@ -3169,19 +3169,21 @@ function milkMenuItems(own) {
   const m = milkCfg();
   return [
     ...(own ? [{ label: 'Next look', click: () => milkSend('next') }, { label: 'Previous look', click: () => milkSend('prev') }, { type: 'separator' }] : []),
-    { label: 'Milkdrop settings…', click: () => milkSend('panel') },
-    { label: 'Milkdrop looks', submenu: [
+    { label: 'Settings…', click: () => milkSend('panel') },
+    { label: 'Looks', submenu: [
       { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(m.category), click: () => milkSend('cat:xp') },
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
       { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
     ] },
-    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
-    { label: 'DVD logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
+    { label: 'DVD logo', submenu: [
+    { label: 'Show the bouncing logo', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
+    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })) },
-    { label: 'DVD logo scale', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
+    { label: 'Logo size', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })) },
-    { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
+    ] },
+    { label: 'Show on a projector', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     ...(own ? [{ type: 'separator' }, { label: 'Minapp menu', submenu: menuItems() }] : []),
   ];
 }
@@ -3248,8 +3250,10 @@ function menuItems() {
     { type: 'separator' },
     { label: 'Playlist window', click: send('playlist') },
     { label: 'Equalizer window', click: send('equalizer') },
-    { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
-    ...milkMenuItems(),
+    { label: 'Milkdrop', submenu: [
+      { label: 'Milkdrop window', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
+      ...milkMenuItems(),
+    ] },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
     { label: 'Album picture', submenu: [
