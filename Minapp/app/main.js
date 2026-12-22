@@ -1713,7 +1713,7 @@ async function listSongs(kind, id) {
     else if (kind === 'ytsaved') { const l = (readCfg().ytLists || []).find((x) => x.name === id); if (l && !ytApi.signedIn()) throw Object.assign(new Error('Sign in to YouTube to see the song names'), { auth: true }); if (l) vids = await ytApi.titles(l.ids); }
   } catch (e) { log('playlist songs: ' + e.message); throw e; }
   const all = vids.map((v) => v.id);
-  return vids.map((v) => ({ t: v.title, title: v.title, link: v.id && /^[\w-]{11}$/.test(v.id) ? 'https://www.youtube.com/watch?v=' + v.id : '', kind: kind === 'ytmusic' ? 'ytmusic' : 'youtube', id: v.id, all, list: kind === 'ytmusic' ? id : '' }));
+  return vids.map((v) => ({ t: v.title, title: v.title, video: { channel: v.channel || '', ms: v.ms || 0 }, link: v.id && /^[\w-]{11}$/.test(v.id) ? 'https://www.youtube.com/watch?v=' + v.id : '', kind: kind === 'ytmusic' ? 'ytmusic' : 'youtube', id: v.id, all, list: kind === 'ytmusic' ? id : '' }));
 }
 // right-click bar in the playlist window: download / CSV for Crate Digger / port to another service
 const csvFileName = (name) => String(name).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.csv';
@@ -1732,9 +1732,11 @@ async function exportCsv(kind, id, name, toInbox, many) { // the file made, null
 const csvWords = (f) => (f ? 'CSV SAVED' : f === false ? 'CANCELLED' : 'NOTHING TO EXPORT');
 function writeCsv(rows, name, toInbox) {
   // the layout CrateDigger imports (an Exportify-style Spotify export): "Track Name" and "Artist Name(s)" are required, several artists are separated by ";"
-  const split = (r) => { if (r.title || r.artist) return [r.title || '', r.artists || r.artist || '']; const m = /^(.*) - ([^-]+)$/.exec(r.t || ''); return m ? [m[1], m[2]] : [r.t || '', '']; };
+  // CrateDigger skips a row without an artist. YouTube has no artist field: it is read from the video's title, or else its channel
+  const split = (r) => { if (r.artist && r.title) return [r.title, r.artists || r.artist]; const s = matcher.fromVideo(r.title || r.t, r.video && r.video.channel); return [s.title, s.artist || 'Unknown artist']; };
+  rows = rows.filter((r) => String(r.title || r.t || '').trim() && !/^\[?(private|deleted) video\]?$/i.test(String(r.title || r.t).trim())); // videos that are gone have no name to look for
   const head = ['Track URI', 'Track Name', 'Album Name', 'Artist Name(s)', 'Release Date', 'Duration (ms)'];
-  const lines = [head.join(',')].concat(rows.map((r) => { const [t, a] = split(r); return [/^spotify:track:/.test(r.uri || '') ? r.uri : '', t, r.album || '', a, r.released || '', r.ms || ''].map(csvCell).join(','); }));
+  const lines = [head.join(',')].concat(rows.map((r) => { const [t, a] = split(r); return [/^spotify:track:/.test(r.uri || '') ? r.uri : '', t, r.album || '', a, r.released || '', r.ms || (r.video && r.video.ms) || ''].map(csvCell).join(','); }));
   const dir = toInbox ? crateInbox() : path.join(app.getPath('documents'), 'Minapp', 'Crate Digger'); fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, csvFileName(name));
   const tmp = file + '.part'; fs.writeFileSync(tmp, '\ufeff' + lines.join('\r\n') + '\r\n'); fs.renameSync(tmp, file); // BOM so accents open right in Excel / Numbers; renamed when complete so CrateDigger never reads half a file
@@ -1797,7 +1799,7 @@ async function exportCurrentToCrate() {
   if (!spec.kind) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: spec.why }); return 'NOTHING TO EXPORT'; }
   if (spec.ids) { // an unsaved list of videos (search results, a copy): read it straight from what is playing
     if (!ytApi.signedIn()) { dialog.showMessageBox(win, { message: 'Sign in to YouTube first', detail: 'Minapp needs your YouTube sign-in to read the song names of this list (menu > Accounts).' }); return 'SIGN IN TO YOUTUBE FIRST'; }
-    const rows = (await ytApi.titles(spec.ids)).map((v) => ({ t: v.title, title: v.title, ms: v.ms }));
+    const rows = (await ytApi.titles(spec.ids)).map((v) => ({ t: v.title, title: v.title, video: { channel: v.channel || '', ms: v.ms || 0 } }));
     if (!rows.length) return 'NOTHING TO EXPORT';
     const f = writeCsv(rows, spec.name, crateInstalled());
     if (crateInstalled()) { openCrate(); return 'SENT TO CRATEDIGGER'; }
@@ -1928,7 +1930,7 @@ ipcMain.handle('song:action', async (_e, action, song, target) => {
     }
     if (action === 'download-crate') {
       if (!crateInstalled()) { const r = await dialog.showMessageBox(win, { type: 'info', buttons: ['Get CrateDigger', 'Cancel'], defaultId: 0, cancelId: 1, message: 'CrateDigger is not installed on this Mac' }); if (r.response === 0) shell.openExternal(CRATE_PAGE); return null; }
-      writeCsv([{ title: w.title, artist: w.artist, artists: song.artists || w.artist, album: song.album || '', uri: song.kind === 'spotify' ? song.uri : '', released: song.released || '', ms: song.ms || 0 }], 'Minapp songs', true);
+      writeCsv([{ title: w.title, artist: w.artist, artists: song.artists || w.artist, album: song.album || '', uri: song.kind === 'spotify' ? song.uri : '', released: song.released || '', ms: song.ms || 0, video: song.video }], 'Minapp songs', true);
       openCrate();
       return 'SENT TO CRATEDIGGER';
     }
@@ -2053,7 +2055,7 @@ async function ytmSongs(id) {
     for (const it of findAll(res.json, 'musicResponsiveListItemRenderer')) {
       const cols = (it.flexColumns || []).map((c) => runsText(c.musicResponsiveListItemFlexColumnRenderer && c.musicResponsiveListItemFlexColumnRenderer.text));
       const vid = (it.playlistItemData && it.playlistItemData.videoId) || (findAll(it, 'videoId')[0]);
-      if (vid && cols[0]) out.push({ t: cols[0] + (cols[1] ? ' - ' + cols[1] : ''), kind: 'ytmusic', id: vid, list: id });
+      if (vid && cols[0]) out.push({ t: cols[0] + (cols[1] ? ' - ' + cols[1] : ''), title: cols[0], artist: cols[1] || '', kind: 'ytmusic', id: vid, list: id });
     }
     const token = findAll(res.json, 'continuationCommand').map((c) => c.token).find(Boolean) || findAll(res.json, 'nextContinuationData').map((c) => c.continuation).find(Boolean);
     if (!token) break;
