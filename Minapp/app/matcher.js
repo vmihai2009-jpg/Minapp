@@ -91,4 +91,23 @@ function queries({ artist, title }) {
 // a "3:45" / "1:02:03" length to milliseconds
 const lengthToMs = (s) => { const p = String(s || '').split(':').map(Number); return p.length > 1 && p.every(Number.isFinite) ? p.reduce((n, x) => n * 60 + x, 0) * 1000 : 0; };
 
-module.exports = { score, pick, queries, norm, coreTitle, lengthToMs };
+// The artist and the song of a YouTube video, from its title ("Artist - Song (Official Video)") and its channel.
+// Only words about the video are dropped: "(Extended Mix)", "(Live)" or "(X Remix)" say which version it is.
+const ABOUT_VIDEO = /official|video|audio|lyric|visuali[sz]er|\bhd\b|\bhq\b|\b4k\b|\bm\/?v\b|premiere|out now|free (download|dl)/i;
+const ABOUT_VERSION = /mix\b|remix|\bedit\b|version|\blive\b|dub\b|bootleg|remaster|acoustic|instrumental|rework|flip\b|\bvip\b/i;
+const ONLY_VERSION = /^((\d{4}|original|extended|radio|club|album|single|digital|live|acoustic|instrumental|dub)\s+)*(mix|edit|version|live|dub|acoustic|instrumental|remaster(ed)?)(\s+\d{4})?$/i;
+function fromVideo(title, channel) {
+  const same = (x, y) => { x = norm(x); y = norm(y); return !!x && !!y && (x === y || (Math.min(x.length, y.length) > 3 && (x.includes(y) || y.includes(x)))); };
+  const topic = /\s+-\s+topic$/i.test(channel || ''); // YouTube's own music channels: the title is only the song's name
+  const ch = String(channel || '').replace(/\s+-\s+topic$/i, '').replace(/\s*vevo$/i, '').trim();
+  const whole = String(title || '').replace(/\s+/g, ' ').trim();
+  let t = whole.replace(/\s*[([{][^()[\]{}]*[)\]}]/g, (m) => (ABOUT_VIDEO.test(m) && !ABOUT_VERSION.test(m) ? '' : m)).replace(/\s*\|\s*(official|lyric|music video|audio|visuali[sz]er).*$/i, '').trim() || whole;
+  if (topic && ch) return { artist: ch, title: t };
+  const m = /^(.+?)(?:\s+[-–—]\s+|\s*[–—]\s*|(?<=\S)-\s+)(.+)$/.exec(t);
+  if (!m) return { artist: ch, title: t };
+  let [, a, b] = m;
+  if (ONLY_VERSION.test(b) && ch) return { artist: ch, title: t }; // "Song - Extended Mix"
+  if (same(b, ch) && !same(a, ch)) [a, b] = [b, a]; // "Song - Artist" on the artist's own channel
+  return { artist: a.trim(), title: b.replace(/^["“]([^"“”]+)["”]/, '$1').trim() };
+}
+module.exports = { fromVideo, score, pick, queries, norm, coreTitle, lengthToMs };

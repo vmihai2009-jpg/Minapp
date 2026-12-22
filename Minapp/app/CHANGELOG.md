@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.94
+- YouTube playlists arrive in CrateDigger again. Minapp sent the songs without an artist, and CrateDigger skips those. The artist now comes from the video's title ("Artist - Song"), or else from its channel. This also goes for the CSV file and for sending one song.
+
 ## 1.9.93
 - MENU has one Milkdrop row that opens to everything about Milkdrop: its window, settings, looks, DVD logo and projector.
 - Right-click a song: "Add to playlist" (it was called Export). CrateDigger is written the same way everywhere.

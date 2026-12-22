@@ -329,7 +329,7 @@ export function initPlaylistView(webamp, api) {
   function songOf(r) {
     if (r.x) return { title: r.x.title || '', artist: r.x.artist || '', id: r.x.id || '', ms: (r.x.duration || 0) * 1000, kind: 'queue', t: r.t };
     const f = r.found; if (!f) return null;
-    return { title: f.title || '', artist: f.artist || '', artists: f.artists || '', album: f.album || '', released: f.released || '', ms: f.ms || 0, uri: f.uri || '', id: f.id || '', kind: f.kind || '', t: f.t || r.t };
+    return { title: f.title || '', artist: f.artist || '', artists: f.artists || '', album: f.album || '', released: f.released || '', ms: f.ms || 0, uri: f.uri || '', id: f.id || '', kind: f.kind || '', t: f.t || r.t, video: f.video || null };
   }
 
   // ---------- clicks ----------
