@@ -1,5 +1,39 @@
 # What's new in Minapp
 
+## 1.9.93
+- MENU has one Milkdrop row that opens to everything about Milkdrop: its window, settings, looks, DVD logo and projector.
+- Right-click a song: "Add to playlist" (it was called Export). CrateDigger is written the same way everywhere.
+- Minapp remembers which windows were open and how big the playlist was, also after an update or a skin reset.
+- With the album panel open the player no longer moves a little to the left at every start.
+- A slow answer from Spotify no longer empties the playlist.
+- Windows: closing or updating Minapp while it jumps to a later song no longer leaves Spotify muted.
+- The playlist no longer collapses to its smallest size when the player changes size or a panel opens.
+- When a panel or a bigger size would push Minapp off the screen, it moves in, and goes back to where you put it once there is room. Very large sizes can still be taller than the screen.
+- The desktop widgets show the right part of the player when the album panel is open, and the playlist comes back afterwards.
+- Milkdrop on a computer without 3D graphics support gives a message instead of blanking the player.
+- The playlist's bottom edge follows the mouse at every size, sizes like 0.75x no longer lose the last column, the SORT choices close when you click elsewhere, and played songs can be right-clicked.
+- The YouTube window always opens inside the screen, without a menu bar. The YouTube Music window hides when you switch to another source. "YouTube link" opens one window, not several.
+- Opening a panel while dragging Minapp no longer shrinks the playlist.
+- Mac: select all, cut and undo work in text boxes, and Cmd+H hides Minapp.
+- Windows: the equalizer is switched off for the rest of the computer at shutdown, and the tray icon is sharp on scaled screens.
+- The sleep timer follows the clock, also when the computer slept.
+
+## 1.9.92
+- Long playlists are read to the end. YouTube account playlists stopped at 200 songs, Spotify lists at 1000 (500 when copying), without saying so. This goes for playing, downloading, copying and the CSV for CrateDigger.
+- If Spotify or YouTube stops answering halfway, Minapp waits and tries again, and then tells you. It no longer makes a CSV with songs missing.
+- A list that could not be loaded now says so, with a row to try again or sign in again, instead of looking like an empty playlist.
+- Some followed Spotify playlists can only be read up to 100 songs: Minapp now tells you, and asks before exporting those.
+- SHUFFLE ON / OFF messages were the wrong way round.
+- Leaving a search before it answered no longer leaves the search folders stuck on "Searching...".
+- Port playlist during a download now answers A DOWNLOAD IS RUNNING. Messages like ADDING... stay until the job is done.
+- ADD names the playlist the song goes into, and opens LIBRARY when no playlist is picked yet.
+- Copying a long list to YouTube tells you beforehand about Google's daily limit (about 190 songs on your account), and the report gives the real number that was saved. Copies that take more than an hour no longer lose their Spotify sign-in.
+- Long SoundCloud mixes (over 10 minutes) keep their title and clock to the end.
+- YouTube lists of more than about 1,170 videos play; they used to open an empty player.
+- Mac: opening Minapp a second time while it runs can no longer undo the last update.
+- Windows: MENU > Settings > Start with Windows shows its tick and can be switched off again.
+- A first install no longer opens with the whole What's new history.
+
 ## 1.9.91
 - NEW LOOK EVERY now keeps time with CHANGE ON A BEAT on: the look changes on the first beat after the set time, and at most 1.5 seconds late if no beat comes (it used to wait up to twice the time).
 - Beats are picked up much better in music with a bass line that never stops.

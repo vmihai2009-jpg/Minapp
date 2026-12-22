@@ -303,9 +303,12 @@ while ($true) {
         if ($orig -gt 0) { Set-SpotifyVolume 0 }
         try {
           $cur = Get-TrackKey $sess
+          $stop = $env:MINAPP_STOP # Minapp is closing or updating: end the jump, so the volume is given back below
           for ($i = 0; $i -lt $n; $i++) {
             $ok = $false
+            if ($stop -and (Test-Path -LiteralPath $stop)) { break }
             for ($try = 0; $try -lt 4 -and -not $ok; $try++) {
+              if ($stop -and (Test-Path -LiteralPath $stop)) { break }
               # going back: the first press restarts a song that has played for more than a few seconds, so press again
               if ($back) { [void](Await ($sess.TrySkipPreviousAsync()) ([bool])) } else { [void](Await ($sess.TrySkipNextAsync()) ([bool])) }
               $t0 = Get-Date

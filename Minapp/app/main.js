@@ -54,7 +54,10 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,Media
 app.setName('Minapp');
 
 // Only one player at a time: a second launch would fight over the helper, the ports and the EQ file.
-if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+if (!app.requestSingleInstanceLock()) {
+  if (global.__minappExt) { try { fs.rmSync(global.__minappExt, { force: true }); } catch {} } // leaving on purpose: the "still starting" mark must not make the next start think this update is broken
+  app.quit(); process.exit(0);
+}
 
 let tray = null;
 let win, ytWin = null, ytmWin = null, localWin = null, zoom = 1, lastSize = { w: 275, h: 116 };
@@ -98,6 +101,8 @@ const readCfg = () => {
   }
   return cfgCache;
 };
+// was there a settings file when Minapp started? (asked later by What's new, after this run may already have saved some)
+const hadCfg = Object.keys(readCfg()).some((k) => k !== 'lastVersion');
 const writeCfg = (p) => {
   cfgCache = { ...readCfg(), ...p };
   try {
@@ -143,8 +148,9 @@ else
   return "closed"
 end if`;
 
-async function macState() {
+async function macState() { // null = no answer (which is not the same as Spotify being closed)
   const out = await osa(STATE_SCRIPT);
+  if (out === null) return null;
   if (!out || out === 'closed' || out === 'stopped') return { status: out || 'closed' };
   const [status, title, artist, dur, pos, vol, id, shuf, rep, art, album] = out.split('|||');
   const num = (x) => parseFloat(String(x).replace(',', '.')) || 0;
@@ -185,7 +191,7 @@ function psStart() {
   psReady = new Promise((r) => { resolveReady = r; });
   const proc = spawn('powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'smtc.ps1')],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, MINAPP_STOP: psStopFile } });
   psProc = proc;
   psBuf = '';
   proc.stdout.setEncoding('utf8');
@@ -248,11 +254,29 @@ async function psCall(line, timeoutMs = 8000) {
     try { proc.stdin.write(`${id} ${line}\n`); } catch { clearTimeout(t); psPending.delete(id); res(''); }
   });
 }
-app.on('before-quit', () => { try { psProc && psProc.kill(); } catch {} });
+// While it jumps over songs the helper keeps Spotify silent and gives the volume back at the end. Stopping it halfway left
+// Spotify muted: ask it to end the jump first (it looks for this file between songs), and wait for its answer
+const psStopFile = path.join(os.tmpdir(), 'minapp-stop-' + process.pid);
+let psSkip = null, quitReady = false;
+async function endJump() {
+  if (!psSkip) return;
+  try { fs.writeFileSync(psStopFile, ''); } catch {}
+  await Promise.race([psSkip, new Promise((r) => setTimeout(r, 12000))]);
+  try { fs.rmSync(psStopFile, { force: true }); } catch {}
+}
+app.on('before-quit', (e) => {
+  if (psSkip && !quitReady) {
+    e.preventDefault();
+    try { if (win && !win.isDestroyed()) win.hide(); } catch {}
+    endJump().then(() => { quitReady = true; app.quit(); });
+    return;
+  }
+  try { psProc && psProc.kill(); } catch {}
+});
 
 async function winState() {
   const raw = await psCall('state');
-  try { return JSON.parse(raw); } catch { return { status: 'closed' }; }
+  try { return JSON.parse(raw); } catch { return null; } // no answer
 }
 async function winCmd(cmd, arg) {
   // Spotify's own volume, through the Windows per-app volume (Core Audio). Quietly ignored if unavailable.
@@ -316,7 +340,8 @@ async function doCmd(cmd, arg) {
       let done = Math.abs(n);
       if (isWin && !process.env.SKIN_FAKE) {
         // the helper skips one song at a time and waits for each to register; it reports how many really happened
-        const raw = await psCall('skip ' + n, 45000);
+        psSkip = psCall('skip ' + n, 45000);
+        const raw = await psSkip.finally(() => { psSkip = null; });
         try { done = Number(JSON.parse(raw).skipped); } catch { done = 0; }
         if (!Number.isFinite(done)) done = 0;
         if (done < Math.abs(n)) log(`jump: only ${done} of ${Math.abs(n)} skips registered`);
@@ -826,17 +851,20 @@ async function spotToken(form) {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString(),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error_description || j.error || ('HTTP ' + r.status));
+  if (!r.ok) { const e = new Error(j.error_description || j.error || ('HTTP ' + r.status)); if (j.error === 'invalid_grant') e.auth = true; throw e; }
   spotAccess = j.access_token;
   spotExpires = Date.now() + (Number(j.expires_in) - 60) * 1000;
   if (j.refresh_token) writeCfg({ spotRefresh: j.refresh_token });
   if (j.scope) writeCfg({ spotScope: j.scope }); // remembers what the login allows (playlists need more than the queue did)
 }
+let spotRenew = null;
 async function spotAccessToken() {
   if (spotAccess && Date.now() < spotExpires) return spotAccess;
   const cfg = readCfg();
   if (!cfg.spotRefresh || !cfg.spotClientId) return null;
-  await spotToken({ grant_type: 'refresh_token', refresh_token: cfg.spotRefresh, client_id: cfg.spotClientId });
+  // one renewal at a time, shared by everyone who asks: Spotify may replace the refresh token, and a second request with the old one is refused
+  if (!spotRenew) spotRenew = spotToken({ grant_type: 'refresh_token', refresh_token: cfg.spotRefresh, client_id: cfg.spotClientId }).finally(() => { spotRenew = null; });
+  await spotRenew;
   return spotAccess;
 }
 async function refreshSpotifyQueue() {
@@ -945,12 +973,43 @@ function disconnectSpotifyQueue() {
 // Spotify's Web API lists playlists but not the folders you may have made in the desktop app, so the picker groups
 // them as "Liked Songs", "My playlists" and "Saved from others".
 let spotLists = null; // { at, data }
+// a Spotify pass lasts an hour, and a long copy takes longer: every call uses the current one, renewed when it ran out
+const spotFresh = async (tok) => (await spotAccessToken().catch((e) => { if (e.auth) throw e; return null; })) || tok;
 async function spotApi(path, tok) {
-  const r = await fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + tok } });
-  if (r.status === 429) throw new Error('Spotify is busy, try again in a moment');
-  if (r.status === 401 || r.status === 403) { const e = new Error('HTTP ' + r.status); e.auth = true; throw e; }
-  if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
+  const get = (t) => fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + t } });
+  tok = await spotFresh(tok);
+  let r = await get(tok);
+  if (r.status === 401) { if (spotAccess === tok) spotAccess = null; const t = await spotFresh(''); if (t && t !== tok) r = await get(t); }
+  const fail = (m, more) => Object.assign(new Error(m), { status: r.status, ...more });
+  if (r.status === 429) throw fail('Spotify is busy, try again in a moment', { retryAfter: Number(r.headers.get('retry-after')) || 2 });
+  if (r.status === 401 || r.status === 403) throw fail('HTTP ' + r.status, { auth: true });
+  if (!r.ok) throw fail('Spotify answered HTTP ' + r.status);
   return r.json();
+}
+// the same, but patient: waits as long as Spotify asks (up to 30 s) and tries again after a network error. Gives up by throwing
+async function spotRead(path, tok) {
+  for (let k = 0; ; k++) {
+    try { return await spotApi(path, tok); }
+    catch (e) {
+      const passing = !e.status || e.status === 429 || e.status >= 500, ms = e.retryAfter ? e.retryAfter * 1000 : 800 * (k + 1);
+      if (!passing || k >= 3 || ms > 30000) throw e;
+      await new Promise((r) => setTimeout(r, ms));
+    }
+  }
+}
+// every song of a playlist (or 'liked'), all pages. An error on any page is thrown: a list is never silently cut short
+async function spotPages(id, tok) {
+  const out = [];
+  let p = id === 'liked' ? '/me/tracks?limit=50' : `/playlists/${id}/items?limit=50`;
+  for (let k = 0; p; k++) {
+    let j;
+    try { j = await spotRead(p, tok); }
+    catch (e) { if (k || id === 'liked' || !e.status || e.status === 429 || e.status >= 500) throw e; j = await spotRead(`/playlists/${id}/tracks?limit=50`, tok); } // the older address
+    for (const x of j.items || []) { const t = x && (x.item || x.track); if (t) out.push(t); }
+    const next = j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
+    p = next === p ? null : next;
+  }
+  return out;
 }
 async function getSpotifyPlaylists(force) {
   const cfg = readCfg();
@@ -1041,6 +1100,7 @@ ipcMain.handle('spotlists:get', (_e, force) => getSpotifyPlaylists(!!force));
 // ---------- copy a playlist between Spotify and YouTube ----------
 let copying = false, copyStop = false;
 async function spotSend(method, p, tok, body) {
+  tok = await spotFresh(tok);
   const r = await fetch('https://api.spotify.com/v1' + p, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 401 || r.status === 403) { const e = new Error('Spotify did not allow it (HTTP ' + r.status + ')'); e.auth = true; throw e; }
   if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
@@ -1051,16 +1111,8 @@ async function copyBar(on) {
   if (win && !win.isDestroyed()) { win.webContents.send('download:state', on); if (!on) win.webContents.send('download:progress', null); }
 }
 const copyNote = (i, n, title) => { if (win && !win.isDestroyed()) win.webContents.send('download:progress', { phase: 'downloading', i, n, title, pct: 100 }); };
-async function spotPlaylistTracks(id, tok) { // [{ title, artist }] of a playlist, or of Liked songs (up to 500)
-  const out = [];
-  let p = id === 'liked' ? '/me/tracks?limit=50' : `/playlists/${id}/items?limit=50`;
-  for (let k = 0; p && k < 10; k++) {
-    let j = await spotApi(p, tok).catch((e) => { if (k || id === 'liked' || e.auth) throw e; return null; });
-    if (!j && !k) j = await spotApi(`/playlists/${id}/tracks?limit=50`, tok); // the older address
-    for (const x of (j && j.items) || []) { const t = x.item || x.track; if (t && t.name) out.push({ title: t.name, artist: (t.artists || []).map((a) => a.name).join(', '), id: t.id || '', uri: t.uri || '', ms: t.duration_ms || 0, isrc: (t.external_ids && t.external_ids.isrc) || '' }); }
-    p = j && j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
-  }
-  return out;
+async function spotPlaylistTracks(id, tok) { // [{ title, artist }] of a playlist, or of Liked songs
+  return (await spotPages(id, tok)).filter((t) => t.name).map((t) => ({ title: t.name, artist: (t.artists || []).map((a) => a.name).join(', '), id: t.id || '', uri: t.uri || '', ms: t.duration_ms || 0, isrc: (t.external_ids && t.external_ids.isrc) || '' }));
 }
 // Find the best YouTube video for a song: several search lines, every result scored on artist, title and length.
 // Resolves { id, level: 'sure'|'maybe'|'none', got (what was picked), why } ; throws only if every search failed
@@ -1092,6 +1144,10 @@ async function copyToYouTube(id, name, from) {
   try {
     copyNote(0, 0, 'Reading ' + name + '...');
     const tracks = from === 'soundcloud' ? (await scTracksCached(id)).map((t) => ({ title: t.title, artist: t.artist, ms: t.ms || 0 })) : await spotPlaylistTracks(id, tok);
+    if (tracks.length > 190 && ytApi.canWrite()) { // each song saved on the account costs 50 of the 10,000 "units" Google gives per day
+      const r = await dialog.showMessageBox(win, { message: `"${name}" has ${tracks.length} songs`, detail: 'Google lets Minapp save about 190 songs a day to a YouTube account, so the playlist on your account will stop there. The copy inside Minapp gets every song that is found, and plays the same.', buttons: ['Copy', 'Cancel'], defaultId: 0, cancelId: 1 });
+      if (r.response !== 0) return;
+    }
     const ids = [];
     for (let i = 0; i < tracks.length && !copyStop; i++) {
       const t = tracks[i], nm = (t.artist ? t.artist + ' - ' : '') + t.title;
@@ -1107,8 +1163,8 @@ async function copyToYouTube(id, name, from) {
     let extra = 'It is under YOUTUBE in the playlist panel.';
     if (ytApi.canWrite() && !copyStop) {
       copyNote(0, ids.length, 'Saving to your YouTube account...');
-      const r = await ytApi.makePlaylist(name, ids, (i, n) => copyNote(i, n, 'Saving to your YouTube account'));
-      extra = r.quota ? `YouTube's daily limit was reached after ${r.added} songs; the playlist on your account has those, the one in Minapp has all of them.` : 'It is also on your YouTube account, as a private playlist.';
+      const r = await ytApi.makePlaylist(name, ids, (i, n) => copyNote(i, n, 'Saving to your YouTube account')).catch((e) => ({ added: 0, lost: ids.length, quota: /quota/i.test(e.message), stopped: e.message }));
+      extra = r.quota ? `YouTube's daily limit was reached after ${r.added} songs; the playlist on your account has those, the one in Minapp has all of them.` : r.lost ? `The private playlist on your YouTube account got ${r.added} of ${ids.length} songs${r.stopped ? ' (YouTube stopped answering: ' + r.stopped + ')' : ''}; the one in Minapp has all of them.` : 'It is also on your YouTube account, as a private playlist.';
       if (r.quota) failed.push(...ids.slice(r.added).map((v) => ({ name: 'YouTube video ' + v, reason: 'Not saved to your YouTube account: daily limit reached (it is in the Minapp copy)' })));
     } else if (ytApi.signedIn()) extra += ' To also save copies on your YouTube account, sign out and in again once (YouTube account menu) so Minapp may create playlists there.';
     const r = await reportDialog({ message: `Made "${name}" on YouTube with ${ids.length} of ${tracks.length} songs`, detail: extra, failed, uncertain, logName: 'copy-to-youtube-' + name, what: 'found', buttons: ['Play it', 'OK'] });
@@ -1503,11 +1559,12 @@ ipcMain.on('sc:fail', (_e, msg) => {
 });
 ipcMain.handle('lists:all', (_e, force, wantYtm) => listsAll(force, wantYtm));
 async function listsAll(force, wantYtm) {
+  if (force && ytApi.signedIn() && ytApi.error()) ytApi.refreshPlaylists(); // it failed last time: try again (in the background)
   let spotify;
   try { spotify = readCfg().spotRefresh ? await getSpotifyPlaylists(!!force) : { status: 'login' }; } catch (e) { spotify = { status: 'error', message: e.message }; }
   const yt = readCfg().yt;
   const youtube = {
-    signedIn: ytApi.signedIn(), loading: ytApi.loading(),
+    signedIn: ytApi.signedIn(), loading: ytApi.loading(), error: ytApi.expired() ? 'auth' : ytApi.error() ? readError(new Error(ytApi.error())) : '',
     items: ytApi.signedIn() ? ytApi.playlists().map((p) => ({ id: p.id, name: p.title, n: p.count })) : [],
     link: yt && !yt.ids && (yt.list || yt.v) ? (yt.name || (yt.list ? 'Pasted playlist' : 'Pasted video')) : '',
     // copied from Spotify; a copy that is also on the YouTube account is listed once, as the account's playlist
@@ -1566,11 +1623,12 @@ ipcMain.handle('lists:search', async (_e, key, q, only) => {
   q = String(q || '').trim().slice(0, 80);
   if (!q) return [];
   if (key === 'spotify') {
-    const tok = readCfg().spotRefresh ? await spotAccessToken().catch(() => null) : null;
-    if (!tok) return [{ t: 'Connect Spotify first', kind: 'none' }];
+    let tok = null;
+    try { tok = readCfg().spotRefresh ? await spotAccessToken() : null; } catch (e) { log('search: ' + e.message); return { error: readError(e) }; }
+    if (!tok) return { error: 'auth' };
     const types = { track: 'track', album: 'album', artist: 'artist' }[only] || 'track,album,artist,playlist';
-    const j = await spotApi(`/search?type=${types}&limit=${types.includes(',') ? 5 : 10}&q=` + encodeURIComponent(q), tok).catch(() => null);
-    if (!j) return [];
+    const j = await spotApi(`/search?type=${types}&limit=${types.includes(',') ? 5 : 10}&q=` + encodeURIComponent(q), tok).catch((e) => { log('search: ' + e.message); return { error: readError(e) }; });
+    if (j.error) return j;
     const by = (x) => (x.artists && x.artists[0] ? ' - ' + x.artists[0].name : '');
     const items = (k) => ((j[k] && j[k].items) || []).filter(Boolean);
     return [
@@ -1583,12 +1641,12 @@ ipcMain.handle('lists:search', async (_e, key, q, only) => {
   if (key === 'youtube' || key === 'ytmusic') {
     let list = await ytQuickSearch(q); // YouTube's own results page: about a second
     if (!list.length) list = await Promise.race([library.ytEntries('ytsearch12:' + q).catch(() => []), new Promise((r) => setTimeout(() => r([]), 20000))]); // the downloader's search: slower (given 20 s), but a second way in
-    if (!list.length) return [{ t: 'YouTube did not answer. Try again in a moment.', kind: 'none' }];
+    if (!list.length) return { error: 'net' };
     return list.map((v) => ({ t: v.title + (v.channel ? ' - ' + v.channel : ''), kind: key, id: v.id, all: list.map((x) => x.id) }));
   }
   if (key === 'soundcloud') {
-    try { const list = await sc.search(q, 15); return list.length ? list.map((t, i) => ({ t: t.title + (t.artist ? ' - ' + t.artist : ''), kind: 'soundcloud', tracks: list, i })) : [{ t: 'Nothing found on SoundCloud', kind: 'none' }]; }
-    catch (e) { return [{ t: 'SoundCloud did not answer. Try again in a moment.', kind: 'none' }]; }
+    try { const list = await sc.search(q, 15); return list.length ? list.map((t, i) => ({ t: t.title + (t.artist ? ' - ' + t.artist : ''), kind: 'soundcloud', tracks: list, i })) : []; }
+    catch (e) { log('search: ' + e.message); return { error: readError(e) }; }
   }
   const n = (x) => x.toLowerCase();
   const out = [];
@@ -1619,47 +1677,59 @@ ipcMain.handle('spotify:addlink', async () => {
   spotLists = null;
   return true;
 });
-ipcMain.handle('lists:songs', (_e, kind, id) => listSongs(kind, id));
+// why a list could not be read, for the panel: 'auth' (sign in again), 'limit' (YouTube's daily allowance) or 'net' (try again)
+const readError = (e) => (e && e.auth ? 'auth' : /quota/i.test((e && e.message) || '') ? 'limit' : 'net');
+ipcMain.handle('lists:songs', async (_e, kind, id) => {
+  try { const songs = await listSongs(kind, id); return { songs, partial: songs.partial || 0 }; }
+  catch (e) { log('list songs (' + kind + '): ' + ((e && e.message) || e)); return { songs: [], error: readError(e) }; }
+});
 async function listSongs(kind, id) {
   const by = (t) => (t.artist ? t.title + ' - ' + t.artist : t.title);
   if (kind === 'spotify') {
-    const tok = readCfg().spotRefresh ? await spotAccessToken().catch(() => null) : null;
-    if (!tok) return [];
+    const tok = readCfg().spotRefresh ? await spotAccessToken() : null;
+    if (!tok) throw Object.assign(new Error('Connect Spotify first'), { auth: true });
     const liked = /^spotify:user:/.test(id), pid = liked ? 'liked' : String(id).split(':').pop();
-    const out = [];
-    let p = liked ? '/me/tracks?limit=50' : `/playlists/${pid}/items?limit=50`;
-    for (let k = 0; p && k < 20; k++) {
-      let j = await spotApi(p, tok).catch(() => null);
-      if (!j && !k && !liked) j = await spotApi(`/playlists/${pid}/tracks?limit=50`, tok).catch(() => null);
-      for (const x of (j && j.items) || []) { const t = x.item || x.track; if (t && t.uri) out.push({ t: by({ title: t.name, artist: t.artists && t.artists[0] ? t.artists[0].name : '' }), title: t.name, artist: t.artists && t.artists[0] ? t.artists[0].name : '', artists: (t.artists || []).map((a) => a.name).join(';'), album: (t.album && t.album.name) || '', released: (t.album && t.album.release_date) || '', ms: t.duration_ms || 0, kind: 'spotify', uri: t.uri, ctx: id }); }
-      p = j && j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
+    let out = [], why = null;
+    try {
+      out = (await spotPages(pid, tok)).filter((t) => t.uri).map((t) => { const a0 = t.artists && t.artists[0] ? t.artists[0].name : ''; return { t: by({ title: t.name, artist: a0 }), title: t.name, artist: a0, artists: (t.artists || []).map((a) => a.name).join(';'), album: (t.album && t.album.name) || '', released: (t.album && t.album.release_date) || '', ms: t.duration_ms || 0, kind: 'spotify', uri: t.uri, ctx: id }; });
+    } catch (e) { if (liked || ![403, 404].includes(e.status)) throw e; why = e; } // refused: a playlist Spotify does not open to apps
+    if (why) {
+      out = (await spotEmbedSongs(pid)).songs.map((t) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'spotify', uri: t.uri, ctx: id }));
+      if (!out.length) throw new Error('Spotify does not share the songs of this playlist');
+      const known = spotLists && (spotLists.data.items || []).find((x) => x.id === pid), total = known && known.tracks;
+      if (total ? out.length < total : out.length >= 100) out.partial = total || true; // the public page stops at 100 songs
     }
-    if (!out.length && !liked) for (const t of (await spotEmbedSongs(pid)).songs) out.push({ t: by(t), title: t.title, artist: t.artist, kind: 'spotify', uri: t.uri, ctx: id });
     return out;
   }
   if (kind === 'local') return library.tracks(String(id || '')).map((t, i) => { const m = /^(.+?) - (.+)$/.exec(t.title || ''); return { t: t.title, artist: m ? m[1] : '', title: m ? m[2] : t.title, album: String(id || ''), kind: 'local', list: id, i }; });
   if (kind === 'soundcloud') {
-    try { return (await scTracksCached(String(id || ''))).map((t, i) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'soundcloud', list: id, i })); } catch (e) { log('soundcloud songs: ' + e.message); return []; }
+    try { return (await scTracksCached(String(id || ''))).map((t, i) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'soundcloud', list: id, i })); } catch (e) { log('soundcloud songs: ' + e.message); throw e; }
   }
   let vids = [];
   try {
     if (kind === 'ytmusic') return await ytmSongs(String(id || ''));
     if (kind === 'youtube') vids = await ytApi.titles(await ytApi.videoIds(id));
     else if (kind === 'ytlink') { const t = readCfg().yt || {}; vids = await library.ytEntries(t.list ? 'https://www.youtube.com/playlist?list=' + t.list : 'https://www.youtube.com/watch?v=' + t.v); }
-    else if (kind === 'ytsaved') { const l = (readCfg().ytLists || []).find((x) => x.name === id); if (l) vids = ytApi.signedIn() ? await ytApi.titles(l.ids) : []; }
-  } catch (e) { log('playlist songs: ' + e.message); }
+    else if (kind === 'ytsaved') { const l = (readCfg().ytLists || []).find((x) => x.name === id); if (l && !ytApi.signedIn()) throw Object.assign(new Error('Sign in to YouTube to see the song names'), { auth: true }); if (l) vids = await ytApi.titles(l.ids); }
+  } catch (e) { log('playlist songs: ' + e.message); throw e; }
   const all = vids.map((v) => v.id);
   return vids.map((v) => ({ t: v.title, title: v.title, link: v.id && /^[\w-]{11}$/.test(v.id) ? 'https://www.youtube.com/watch?v=' + v.id : '', kind: kind === 'ytmusic' ? 'ytmusic' : 'youtube', id: v.id, all, list: kind === 'ytmusic' ? id : '' }));
 }
 // right-click bar in the playlist window: download / CSV for Crate Digger / port to another service
 const csvFileName = (name) => String(name).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.csv';
 function csvCell(v) { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
-async function exportCsv(kind, id, name, toInbox) {
-  const rows = await listSongs(kind, id);
+async function exportCsv(kind, id, name, toInbox, many) { // the file made, null when there was nothing, false when the user said no
+  const rows = await listSongs(kind, id); // throws when any part of the list could not be read, so a CSV is never cut short by an error
+  if (rows.partial) {
+    if (many) throw new Error(`Only the first ${rows.length} songs can be read`);
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: [`Export the first ${rows.length}`, 'Cancel'], defaultId: 1, cancelId: 1, message: `"${name}" can only be read in part`, detail: `Minapp can read the first ${rows.length} songs${rows.partial > 1 ? ' of ' + rows.partial : ''}; there may be more. For a complete export of a Spotify playlist, copy its songs into a playlist of your own in Spotify and export that one.` });
+    if (r.response !== 0) return false;
+  }
   if (!rows.length && toInbox) return null;
-  if (!rows.length) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: `Minapp could not read the songs of "${name}" (sign in first?).` }); return; }
+  if (!rows.length) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: `Minapp could not read the songs of "${name}" (sign in first?).` }); return null; }
   return writeCsv(rows, name, toInbox);
 }
+const csvWords = (f) => (f ? 'CSV SAVED' : f === false ? 'CANCELLED' : 'NOTHING TO EXPORT');
 function writeCsv(rows, name, toInbox) {
   // the layout CrateDigger imports (an Exportify-style Spotify export): "Track Name" and "Artist Name(s)" are required, several artists are separated by ";"
   const split = (r) => { if (r.title || r.artist) return [r.title || '', r.artists || r.artist || '']; const m = /^(.*) - ([^-]+)$/.exec(r.t || ''); return m ? [m[1], m[2]] : [r.t || '', '']; };
@@ -1680,23 +1750,23 @@ const crateInstalled = () => isMac && (!!crateApp() || fs.existsSync(crateHome()
 const CRATE_PAGE = 'https://github.com/vmihai2009-jpg/CrateDigger';
 function openCrate() { const a = crateApp(); if (a) execFile('open', [a], () => {}); }
 async function sendToCrate(lists) { // lists: [{ kind, id, name }]
-  let sent = 0, songs = 0;
+  let sent = 0, songs = 0, no = false; const failed = [];
   for (const l of lists) {
-    try { const f = await exportCsv(l.kind, l.id, l.name, true); if (f) { sent++; songs += Math.max(0, fs.readFileSync(f, 'utf8').split('\n').length - 2); } } catch (e) { log('send to cratedigger: ' + l.name + ': ' + e.message); }
+    try { const f = await exportCsv(l.kind, l.id, l.name, true, lists.length > 1); if (f === false) no = true; if (f) { sent++; songs += Math.max(0, fs.readFileSync(f, 'utf8').split('\n').length - 2); } } catch (e) { log('send to cratedigger: ' + l.name + ': ' + e.message); failed.push({ name: l.name, reason: String(e.message || e) }); }
   }
-  return { sent, songs };
+  return { sent, songs, failed, no };
 }
 // what Minapp is playing right now, as a playlist it can export: { kind, id, name } or null (with a reason for the message)
 async function currentListSpec() {
   const name = (n, d) => String(n || d).slice(0, 100);
   if (source === 'spotify') {
-    if (!spotCtxNow) return { why: 'Minapp does not know which Spotify playlist is playing. Open it in the playlist window, right-click it and pick Export to Crate Digger.' };
+    if (!spotCtxNow) return { why: 'Minapp does not know which Spotify playlist is playing. Open it in the playlist window, right-click it and pick Export to CrateDigger.' };
     let nm = /:collection$/.test(spotCtxNow) ? 'Spotify Liked songs' : 'Spotify playlist';
     try { const d = await listsAll(false, false); const p = ((d.spotify && d.spotify.items) || []).find((x) => 'spotify:playlist:' + x.id === spotCtxNow); if (p) nm = p.name; } catch {}
     return { kind: 'spotify', id: spotCtxNow, name: nm };
   }
   if (source === 'local') {
-    if (scNow) return { why: 'A SoundCloud list is playing: right-click it in the playlist window and pick Export to Crate Digger.' };
+    if (scNow) return { why: 'A SoundCloud list is playing: right-click it in the playlist window and pick Export to CrateDigger.' };
     return localName ? { kind: 'local', id: localName, name: localName } : { why: 'No playlist is playing.' };
   }
   if (source === 'ytmusic') {
@@ -1715,6 +1785,13 @@ async function currentListSpec() {
   }
   return { why: 'No playlist is playing.' };
 }
+// one playlist to CrateDigger; the words for the panel. A list that could not be read is an error (shown by the caller), not "nothing"
+async function sendOneToCrate(spec) {
+  const r = await sendToCrate([spec]);
+  if (r.failed.length) throw new Error(r.failed[0].reason);
+  if (!r.sent) return r.no ? 'CANCELLED' : 'NOTHING TO SEND';
+  openCrate(); return 'SENT TO CRATEDIGGER';
+}
 async function exportCurrentToCrate() {
   const spec = await currentListSpec();
   if (!spec.kind) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: spec.why }); return 'NOTHING TO EXPORT'; }
@@ -1726,9 +1803,11 @@ async function exportCurrentToCrate() {
     if (crateInstalled()) { openCrate(); return 'SENT TO CRATEDIGGER'; }
     return f ? 'CSV SAVED' : 'DID NOT WORK';
   }
-  if (crateInstalled()) { const r = await sendToCrate([spec]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
-  await exportCsv(spec.kind, spec.id, spec.name); return 'CSV SAVED';
+  if (crateInstalled()) return sendOneToCrate(spec);
+  return csvWords(await exportCsv(spec.kind, spec.id, spec.name));
 }
+// what Windows starts at login: the player engine with Minapp's folder (in quotes: the path can hold spaces). Asking whether it is on needs the same words as switching it on
+const startItem = () => ({ path: process.execPath, args: [`"${app.getAppPath()}"`] });
 // ---------- taking back what was sent to CrateDigger ----------
 // Minapp only hands CrateDigger CSV files in its inbox folder. A file still sitting there has not been imported yet and can be removed.
 // Once CrateDigger has imported it (it opens and reads the inbox), the songs live inside CrateDigger and only CrateDigger can remove them.
@@ -1791,7 +1870,7 @@ async function sendEverythingToCrate() {
   const res = await sendToCrate(all);
   try { win.setTitle('Minapp'); } catch {}
   openCrate();
-  dialog.showMessageBox(win, { message: `Sent ${res.sent} of ${all.length} playlists to CrateDigger`, detail: `About ${res.songs} songs. CrateDigger picks them up when it opens (it was just opened for you).` });
+  dialog.showMessageBox(win, { message: `Sent ${res.sent} of ${all.length} playlists to CrateDigger`, detail: `About ${res.songs} songs. CrateDigger picks them up when it opens (it was just opened for you).` + (res.failed.length ? `\n\nNot sent, because they could not be read completely (try these again later):\n` + res.failed.slice(0, 10).map((f) => '• ' + f.name).join('\n') + (res.failed.length > 10 ? `\n…and ${res.failed.length - 10} more` : '') : '') });
 }
 // ---------- right-click a song: Export > Spotify / YouTube > playlist, Download > YouTube / CrateDigger ----------
 // the song comes from the panel as { title, artist, t (the line shown), kind, uri, id, album, ms, list, i }
@@ -1862,8 +1941,9 @@ ipcMain.handle('lists:action', async (_e, action, kind, id, name) => {
     if (action === 'delete') return await deleteList(kind, id, nm);
     if (action === 'crate-remove') return await takeBackFromCrate([nm]);
     if (action === 'crate-current') return await exportCurrentToCrate();
-    if (action === 'port-crate' && crateInstalled()) { const r = await sendToCrate([{ kind, id, name: nm }]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
-    if (action === 'csv' || action === 'port-crate') { await exportCsv(kind, id, nm); return 'CSV SAVED'; }
+    if (action === 'port-crate' && crateInstalled()) return await sendOneToCrate({ kind, id, name: nm });
+    if (action === 'csv' || action === 'port-crate') return csvWords(await exportCsv(kind, id, nm));
+    if ((copying || downloading) && (action.startsWith('port-') || (action === 'download' && kind !== 'local'))) return 'A DOWNLOAD IS RUNNING';
     if (action === 'port-sorted' && !readCfg().expOn) { experimentalMenu(); return null; }
     if (action.startsWith('port-')) { await listsPlay('copy-' + kind, id, nm, action.slice(5)); return null; }
     if (action === 'download') {
@@ -1977,8 +2057,10 @@ async function ytmSongs(id) {
     }
     const token = findAll(res.json, 'continuationCommand').map((c) => c.token).find(Boolean) || findAll(res.json, 'nextContinuationData').map((c) => c.continuation).find(Boolean);
     if (!token) break;
+    if (page === 14) { out.partial = true; break; }
     res = await ytmBrowse({ continuation: token });
   }
+  if (!res || !res.json) throw Object.assign(new Error('YouTube Music: ' + ((res && res.err) || 'no answer')), { auth: !!res && res.err === 'signin' });
   return out;
 }
 
@@ -2028,7 +2110,7 @@ async function listsPlay(kind, id, name, preTo) {
     const what = kind.slice(5), nm = String(name || 'Playlist').slice(0, 100);
     // where to: every service except the one the list comes from
     const group = what === 'spotify' ? 'spotify' : what === 'soundcloud' ? 'soundcloud' : 'youtube';
-    const labels = { spotify: 'Spotify', youtube: 'YouTube (and YT Music)', soundcloud: 'SoundCloud', download: 'Download to this computer (best quality)', sorted: 'A sorted copy on Spotify (experimental)', spotdl: 'Download to this computer (experimental)', crate: 'Export to Crate Digger' };
+    const labels = { spotify: 'Spotify', youtube: 'YouTube (and YT Music)', soundcloud: 'SoundCloud', download: 'Download to this computer (best quality)', sorted: 'A sorted copy on Spotify (experimental)', spotdl: 'Download to this computer (experimental)', crate: 'Export to CrateDigger' };
     const targets = Object.keys(labels).filter((x) => ((x === 'sorted' || x === 'spotdl') ? group === 'spotify' && readCfg().expOn : x === 'crate' ? true : x !== group && (x !== 'download' || group === 'soundcloud')));
     // a drop-down menu at the pointer (not a dialog): every option for this list, experimental ones when unlocked
     const to = preTo && targets.includes(preTo) ? preTo : preTo ? null : await new Promise((resolve) => {
@@ -2042,7 +2124,7 @@ async function listsPlay(kind, id, name, preTo) {
       Menu.buildFromTemplate(items).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} if (!picked) resolve(null); } });
     });
     if (!to) { if (preTo) dialog.showMessageBox(win, { message: 'That list is already on ' + ({ spotify: 'Spotify', youtube: 'YouTube', soundcloud: 'SoundCloud' }[preTo] || 'that service') }); return; }
-    if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) { const r = await sendToCrate([{ kind: k, id, name: nm }]); if (r.sent) openCrate(); return; } await exportCsv(k, id, nm); return; }
+    if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) await sendOneToCrate({ kind: k, id, name: nm }); else await exportCsv(k, id, nm); return; }
     if (to === 'spotdl') return spotDownload(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), nm);
     if (to === 'sorted') return spotSortedCopy(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), nm);
     if (to === 'download') {
@@ -2235,8 +2317,9 @@ async function openYouTube(target) {
   const qs = new URLSearchParams();
   if (target.list) qs.set('list', target.list);
   if (target.v) qs.set('v', target.v);
-  if (target.ids) qs.set('ids', target.ids.join(','));
-  const url = `http://localhost:${ytPort}/yt.html?${qs}`;
+  qs.set('n', String(Date.now())); // always a fresh page, also when only the part after # differs
+  // a long list goes after the #: that part stays in the window, while a long address would be refused by the little server
+  const url = `http://localhost:${ytPort}/yt.html?${qs}` + (target.ids ? '#ids=' + target.ids.join(',') : '');
   ytState = { status: 'closed' };
   if (!ytWin) {
     ytWin = new BrowserWindow({
@@ -2245,8 +2328,12 @@ async function openYouTube(target) {
     });
     ytWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     ytWin.on('closed', () => { ytWin = null; ytState = { status: 'closed' }; if (source === 'youtube') applyAudio(); });
-    const [x, y] = win.getPosition();
-    ytWin.setPosition(x, y + Math.round(lastSize.h * zoom) + 12);
+    ytWin.setMenuBarVisibility(false);
+    // under the player; where that does not fit on the screen, beside it
+    const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, yb = ytWin.getBounds(), G = 12;
+    let x = b.x, y = b.y + b.height + G;
+    if (y + yb.height > d.y + d.height) { y = b.y; x = b.x + b.width + G + yb.width <= d.x + d.width ? b.x + b.width + G : b.x - G - yb.width; }
+    ytWin.setPosition(Math.max(d.x, Math.min(x, d.x + d.width - yb.width)), Math.max(d.y, Math.min(y, d.y + d.height - yb.height)));
   }
   ytWin.webContents.once('did-finish-load', () => { if (eqOn || vizOn) setTimeout(applyAudio, 1500); });
   ytWin.loadURL(url);
@@ -2254,9 +2341,11 @@ async function openYouTube(target) {
 }
 
 // Small window with a text box, prefilled from the clipboard when it holds a YouTube link.
+let askWin = null; // one question at a time: asking again brings the open one to the front
 function askText({ title, label, placeholder = '', value = '', button = 'OK' }) {
+  if (askWin && !askWin.isDestroyed()) { askWin.show(); askWin.focus(); return Promise.resolve(null); }
   return new Promise((resolve) => {
-    const pw = new BrowserWindow({
+    const pw = askWin = new BrowserWindow({
       width: 480, height: 160, resizable: false, minimizable: false, maximizable: false,
       title, alwaysOnTop: true, autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, 'prompt-preload.js'), contextIsolation: true },
@@ -2269,6 +2358,7 @@ function askText({ title, label, placeholder = '', value = '', button = 'OK' }) 
       done = true;
       ipcMain.removeListener('prompt:submit', onSubmit);
       ipcMain.removeListener('prompt:cancel', onCancel);
+      if (askWin === pw) askWin = null;
       if (!pw.isDestroyed()) pw.close();
       resolve(val);
     };
@@ -2377,7 +2467,7 @@ async function startLocal(tracks, name, start, scList) {
   try { await runCapture(null); } catch {}
   await spotifyCmd('pause');
   if (ytWin) { ytWin.webContents.send('yt:cmd', 'pause'); ytWin.hide(); }
-  if (ytmWin) ytmWin.webContents.send('ytm:cmd', 'pause');
+  if (ytmWin) { ytmWin.webContents.send('ytm:cmd', 'pause'); ytmWin.hide(); }
   localList = tracks; localName = name; if (!scList) writeCfg({ localPlaylist: name });
   source = 'local'; writeCfg({ source });
   localState = { status: 'closed' };
@@ -2443,6 +2533,7 @@ async function checkForUpdate(manual) {
 // Windows: the Spotify/volume helper (PowerShell) keeps skinvol.dll open, which blocks replacing it; stop it first
 // (psCall leaves it stopped while an update runs)
 async function stopHelper() {
+  await endJump();
   if (!psProc) return;
   const p = psProc;
   await new Promise((r) => { p.once('exit', r); try { p.kill(); } catch { r(); } setTimeout(r, 4000); });
@@ -2492,8 +2583,7 @@ function whatsNew() {
   const cfg0 = readCfg(), cur = appVersion();
   // versions before 1.8.8 did not record which version ran last: an existing setup (it has settings) then gets the whole
   // history, so nothing is missed when coming from an old version
-  const existing = Object.keys(cfg0).some((k) => k !== 'lastVersion');
-  const last = cfg0.lastVersion || (existing ? '0.0.0' : null);
+  const last = cfg0.lastVersion || (hadCfg ? '0.0.0' : null);
   if (last === cur) return;
   writeCfg({ lastVersion: cur });
   if (!last || !updater.newer(cur, last)) return; // first install: nothing to compare with
@@ -2683,7 +2773,7 @@ async function fillMissingCovers() {
 async function setSource(s) {
   try {
     try { await runCapture(null); } catch {}
-    if (s !== 'ytmusic' && ytmWin) ytmWin.webContents.send('ytm:cmd', 'pause');
+    if (s !== 'ytmusic' && ytmWin) { ytmWin.webContents.send('ytm:cmd', 'pause'); ytmWin.hide(); }
     if (s === 'ytmusic') {
       if (localWin) localWin.webContents.send('local:cmd', 'pause');
       if (ytWin) { ytWin.webContents.send('yt:cmd', 'pause'); ytWin.hide(); }
@@ -2720,6 +2810,7 @@ ipcMain.on('yt:state', (_e, s) => { const pl = ytState.playlist; ytState = s || 
 ipcMain.on('local:log', (_e, msg) => log('[local] ' + String(msg).slice(0, 300)));
 ipcMain.on('local:state', (_e, s) => { localState = s || { status: 'closed' }; });
 
+let spotLast = null; // the last answer Spotify gave: { at, st }
 // the renderer talks to whichever source is active
 ipcMain.handle('spotify:state', async () => {
   if (source === 'local') {
@@ -2759,7 +2850,14 @@ ipcMain.handle('spotify:state', async () => {
     onNowPlaying(st);
     return st;
   }
-  const st = (await spotifyState()) || { status: 'closed' };
+  let st = await spotifyState();
+  if (!st) { // no answer in time: Spotify is slow or busy skipping, not closed. Keep showing the last known state for a while
+    if (spotLast && (jumping || Date.now() - spotLast.at < 30000)) {
+      const s = spotLast.st, on = s.status === 'playing';
+      return { ...s, position: Math.min((s.position || 0) + (on ? (Date.now() - spotLast.at) / 1000 : 0), Math.max(0, (s.duration || 1e9) - 1)) };
+    }
+    st = { status: 'closed' };
+  }
   if (st.id && st.id !== spotLastId) {
     if (st.title) trackHistory(st); // updates the history and our view of the queue at once; the API re-confirms it shortly
     spotLastId = st.id;
@@ -2782,31 +2880,65 @@ ipcMain.handle('spotify:state', async () => {
     st.queue = [{ id: 'hint', hint: true, title: !cfg.spotRefresh ? 'Queue off: menu > Connect Spotify queue' : (spotifyQueue.err ? 'Queue unavailable (' + spotifyQueue.err + ')' : 'Queue is empty'), artist: '', duration: 0 }];
   }
   onNowPlaying(st);
+  spotLast = { at: Date.now(), st };
   return st;
 });
 ipcMain.handle('spotify:cmd', (_e, cmd, arg) => doCmd(cmd, arg));
 
 // ---------- window + skins ----------
+const winSize = (px) => Math.ceil(px * zoom - 0.01); // rounded up: rounding down cut off the last column of pixels at sizes like 0.75x
+// home = the place the user gave the player itself (not the window's corner: the album panel opens to its left), and how far
+// the window hung over each edge of the screen when they put it there. The window is always placed from it: a panel or a
+// bigger size that would go off the screen pushes the window in, and it goes back once there is room again.
+let home = null, placed = null, asked = '', artOff = 0, posOld = false;
+function screenAt(x, y) { return screen.getDisplayMatching({ x: Math.round(x), y: Math.round(y), width: winSize(275), height: winSize(116) }).workArea; }
+function setHome(b, off) { // b = the window's bounds now, off = how much of it is left of the player
+  const x = b.x + off, d = screenAt(x, b.y);
+  home = { x, y: b.y, over: [d.x - b.x, d.y - b.y, b.x + b.width - d.x - d.width, b.y + b.height - d.y - d.height].map((n) => Math.max(0, n)) };
+}
+// moved by something other than us (Windows' own shortcuts, a screen that was unplugged): that is the new place
+function noticeMove() {
+  if (!placed || dragTimer || rescaleTimer || win.isMinimized()) return;
+  const b = win.getBounds();
+  if (Math.abs(b.x - placed.x) > 2 || Math.abs(b.y - placed.y) > 2) { setHome(b, placed.off); asked = ''; }
+}
+function place() {
+  if (!win || win.isDestroyed() || dragTimer) return; // a drag places the window itself
+  const width = winSize(lastSize.w), height = winSize(lastSize.h), off = Math.round(artOff * zoom);
+  if (rescaleTimer) { win.setContentSize(width, height); return; }
+  noticeMove();
+  if (!home) setHome(win.getBounds(), 0);
+  const d = screenAt(home.x, home.y), [l, t, r, b] = home.over;
+  // the top left corner wins when the window is larger than the screen
+  const x = Math.max(d.x - l, Math.min(home.x - off, d.x + d.width + r - width)), y = Math.max(d.y - t, Math.min(home.y, d.y + d.height + b - height));
+  const want = [x, y, width, height].join();
+  if (want === asked) return; // nothing changed: the window is left alone; re-applying it made it shiver on a busy Mac
+  asked = want;
+  win.setBounds({ x, y, width, height });
+  const now = win.getBounds();
+  placed = { x: now.x, y: now.y, off };
+}
+// after a drag: where the window is now is the place the user chose
+function dropped() {
+  const b = win.getBounds(), off = Math.round(artOff * zoom);
+  setHome(b, off); placed = { x: b.x, y: b.y, off }; asked = '';
+  savePos();
+}
 function applySize() {
-  if (!win) return;
-  sizedZoom = zoom;
+  if (!win || win.isDestroyed()) return;
   win.webContents.setZoomFactor(zoom);
-  win.setContentSize(Math.round(lastSize.w * zoom), Math.round(lastSize.h * zoom));
+  place();
 }
 // off = width of the album tab on the player's left: the window grows leftwards so the player itself stays where it is
-let artOff = 0;
 ipcMain.on('win:size', (_e, w, h, off = 0) => {
-  const same = lastSize.w === w && lastSize.h === h && sizedZoom === zoom;
+  if (!win || win.isDestroyed()) return;
   lastSize = { w, h };
   off = Math.max(0, Math.min(200, Math.round(Number(off) || 0)));
-  if (win && !win.isDestroyed() && off !== artOff) {
-    const b = win.getBounds();
-    win.setBounds({ x: b.x - Math.round((off - artOff) * zoom), y: b.y, width: b.width, height: b.height });
-    artOff = off;
-  }
-  if (!same) applySize(); // nothing changed: leave the window alone (re-applying it made it shiver on a busy Mac)
+  // a position saved by 1.9.92 or older already includes the open panel: the panel opening at the start must not move it again
+  if (posOld && off && home) { home.x += Math.round(off * zoom); posOld = false; }
+  artOff = off;
+  place();
 });
-let sizedZoom = null;
 // Click-through: the window is one see-through box around the player, playlist, panels... so the gaps between them used to
 // swallow clicks meant for other apps. The page reports where its visible parts are; we watch the cursor and let clicks fall
 // through to whatever is behind whenever it is over a gap. (Polling, not forwarded mouse events: it works the same on Mac and
@@ -2863,7 +2995,7 @@ ipcMain.handle('art:get', async (_e, url) => {
 // Dragging uses the cursor position instead of CSS drag regions (so menus stay clickable).
 // setBounds with the original size avoids the Windows high-DPI bug where setPosition makes the window grow.
 // The window snaps to screen edges like classic Winamp.
-let dragTimer = null, rescaleTimer = null, menuAt = 0; // menuAt: when a right-click menu last opened or closed
+let dragTimer = null, rescaleTimer = null, dragMoved = false, menuAt = 0; // menuAt: when a right-click menu last opened or closed
 function snapPos(x, y, w, h) {
   if (readCfg().snap === false) return [x, y];
   const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) }).workArea, T = 14;
@@ -2871,26 +3003,29 @@ function snapPos(x, y, w, h) {
   if (Math.abs(y - d.y) < T) y = d.y; else if (Math.abs(y + h - (d.y + d.height)) < T) y = d.y + d.height - h;
   return [x, y];
 }
-function savePos() { try { if (win && !win.isDestroyed()) { const [x, y] = win.getPosition(); writeCfg({ pos: { x, y } }); } } catch {} }
+function savePos() { try { if (win && !win.isDestroyed()) { noticeMove(); if (home) writeCfg({ pos: { ...home, player: true } }); } } catch {} }
 function stopDrags() {
-  if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); }
-  if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); }
+  if (dragTimer) { clearInterval(dragTimer); dragTimer = null; if (dragMoved) dropped(); else place(); } // a click without moving is not a new place
+  if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; if (dragMoved) dropped(); else place(); buildMenu(); }
 }
 ipcMain.on('win:dragstart', () => {
   if (!win || Date.now() - menuAt < 700) return;
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; } // a leftover drag is dropped, never doubled
-  const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds();
+  const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), art0 = artOff;
   const t0 = Date.now();
   let lastC = c0, moved = t0;
+  dragMoved = false;
   dragTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(dragTimer); dragTimer = null; return; }
     if (Date.now() - t0 > 400 && !win.isFocused()) { stopDrags(); return; } // lost focus = mouse released elsewhere
     const c = screen.getCursorScreenPoint();
     // The window moves with the cursor, so the page never sees the mouse move and cannot notice a lost button-release.
     // Backstop: a cursor that stays put for 4 s ends the drag (a real drag is grabbed again with one click).
-    if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); } else if (Date.now() - moved > 4000) { stopDrags(); return; }
-    const [x, y] = snapPos(b0.x + c.x - c0.x, b0.y + c.y - c0.y, b0.width, b0.height);
-    win.setBounds({ x, y, width: b0.width, height: b0.height });
+    if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); dragMoved = true; } else if (Date.now() - moved > 4000) { stopDrags(); return; }
+    // the size is the one the page last asked for, so a panel or window that opens during the drag gets its room
+    const w = winSize(lastSize.w), h = winSize(lastSize.h);
+    const [x, y] = snapPos(b0.x + c.x - c0.x - Math.round((artOff - art0) * zoom), b0.y + c.y - c0.y, w, h);
+    win.setBounds({ x, y, width: w, height: h });
   }, 16);
 });
 // drag a window edge to rescale the whole app in proportion (the opposite edge stays where it is)
@@ -2898,6 +3033,7 @@ ipcMain.on('win:rescale-start', (_e, edge) => {
   if (!win || win.isDestroyed() || rescaleTimer || !['left', 'right', 'top', 'bottom'].includes(edge)) return;
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), z0 = zoom, horiz = edge === 'left' || edge === 'right';
   let lastRC = c0, movedR = Date.now();
+  dragMoved = false;
   rescaleTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(rescaleTimer); rescaleTimer = null; return; }
     const c = screen.getCursorScreenPoint();
@@ -2905,16 +3041,16 @@ ipcMain.on('win:rescale-start', (_e, edge) => {
     const d = edge === 'right' ? c.x - c0.x : edge === 'left' ? c0.x - c.x : edge === 'bottom' ? c.y - c0.y : c0.y - c.y;
     const z = Math.max(0.5, Math.min(3, Math.round(z0 * ((horiz ? b0.width : b0.height) + d) / (horiz ? b0.width : b0.height) * 20) / 20)); // steps of 0.05
     if (z === zoom) return;
-    zoom = z; writeCfg({ zoom, zoomSet: 2 });
-    sizedZoom = zoom; win.webContents.setZoomFactor(zoom);
-    const w = Math.round(lastSize.w * zoom), h = Math.round(lastSize.h * zoom);
+    zoom = z; dragMoved = true; writeCfg({ zoom, zoomSet: 2 });
+    win.webContents.setZoomFactor(zoom);
+    const w = winSize(lastSize.w), h = winSize(lastSize.h);
     // keep the corner opposite to the dragged edge in place
     const x = edge === 'left' ? b0.x + b0.width - w : b0.x, y = edge === 'top' ? b0.y + b0.height - h : b0.y;
     win.setBounds({ x, y, width: w, height: h });
   }, 30);
 });
-ipcMain.on('win:rescale-end', () => { if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); } });
-ipcMain.on('win:dragend', () => { if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); } });
+ipcMain.on('win:rescale-end', stopDrags);
+ipcMain.on('win:dragend', stopDrags);
 let albumUi = { look: 'case', spin: false, open: false, filter: 'dots32', big: false }; // what the album panel shows, for the menu's ticks
 let infoUi = { open: false, kind: 'lyrics' };
 ipcMain.on('info:state', (_e, st) => { if (st && typeof st === 'object') { infoUi = { open: !!st.open, kind: st.kind === 'artist' ? 'artist' : 'lyrics' }; buildMenu(); } });
@@ -2957,6 +3093,7 @@ ipcMain.handle('info:mention', async (_e, name, artist) => {
   return false; // local files: not searched
 });
 ipcMain.on('album:state', (_e, st) => { if (st && typeof st === 'object') { albumUi = { look: String(st.look || 'case'), spin: !!st.spin, open: !!st.open, filter: String(st.filter || 'dots32'), big: !!st.big }; buildMenu(); } });
+ipcMain.on('milk:nogl', () => dialog.showMessageBox(win, { type: 'warning', message: 'Milkdrop cannot run on this computer right now', detail: 'It needs the graphics card (WebGL 2), which is switched off or blocked. This is usual over Remote Desktop; otherwise updating the graphics driver often helps. Everything else in Minapp works as usual.' }));
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.handle('app:version', () => appVersion());
 // the bulb in the player's corner
@@ -3082,7 +3219,7 @@ function sleepFire() {
 function setSleep(min) {
   clearTimeout(sleepTimer); clearInterval(sleepTick); sleepTimer = sleepTick = null; sleepAt = 0; sleepSong = false; sleepMin = 0;
   if (min === 'song') sleepSong = true;
-  else if (min > 0) { sleepMin = min; sleepAt = Date.now() + min * 60000; sleepTimer = setTimeout(sleepFire, min * 60000); sleepTick = setInterval(buildMenu, 60000); } // the menu shows the minutes left
+  else if (min > 0) { sleepMin = min; sleepAt = Date.now() + min * 60000; sleepTimer = setTimeout(sleepFire, min * 60000); let n = 0; sleepTick = setInterval(() => { if (sleepAt && Date.now() >= sleepAt) sleepFire(); else if (++n % 4 === 0) buildMenu(); }, 15000); } // checked against the clock, because a timer alone stands still while the computer sleeps; the menu shows the minutes left
   sleepSend(); buildMenu();
 }
 ipcMain.handle('sleep:get', () => ({ at: sleepAt, song: sleepSong }));
@@ -3107,19 +3244,21 @@ function milkMenuItems(own) {
   const m = milkCfg();
   return [
     ...(own ? [{ label: 'Next look', click: () => milkSend('next') }, { label: 'Previous look', click: () => milkSend('prev') }, { type: 'separator' }] : []),
-    { label: 'Milkdrop settings…', click: () => milkSend('panel') },
-    { label: 'Milkdrop looks', submenu: [
+    { label: 'Settings…', click: () => milkSend('panel') },
+    { label: 'Looks', submenu: [
       { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(m.category), click: () => milkSend('cat:xp') },
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
       { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
     ] },
-    { label: 'Bouncing DVD logo on the visuals', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
-    { label: 'DVD logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
+    { label: 'DVD logo', submenu: [
+    { label: 'Show the bouncing logo', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
+    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })) },
-    { label: 'DVD logo scale', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
+    { label: 'Logo size', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })) },
-    { label: 'Milkdrop on its own screen (for a projector)', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
+    ] },
+    { label: 'Show on a projector', type: 'checkbox', checked: !!(visualsWin && !visualsWin.isDestroyed()), accelerator: 'CmdOrCtrl+Shift+V', click: () => milkSend('out') },
     ...(own ? [{ type: 'separator' }, { label: 'Minapp menu', submenu: menuItems() }] : []),
   ];
 }
@@ -3186,8 +3325,10 @@ function menuItems() {
     { type: 'separator' },
     { label: 'Playlist window', click: send('playlist') },
     { label: 'Equalizer window', click: send('equalizer') },
-    { label: 'Milkdrop', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
-    ...milkMenuItems(),
+    { label: 'Milkdrop', submenu: [
+      { label: 'Milkdrop window', accelerator: 'CmdOrCtrl+Shift+K', click: () => win.webContents.send('milkdrop:toggle') },
+      ...milkMenuItems(),
+    ] },
     { label: 'Mini mode', accelerator: 'CmdOrCtrl+Shift+M', click: () => win.webContents.send('mini:toggle') },
     { label: 'Look', submenu: [
     { label: 'Album picture', submenu: [
@@ -3219,7 +3360,7 @@ function menuItems() {
     { type: 'separator' },
     { label: 'Export', submenu: [
       { label: 'CrateDigger', submenu: [
-        { label: 'Export the playlist that is playing now', click: () => exportCurrentToCrate().then((m) => { if (m && !/^(NOTHING|SIGN)/.test(m)) dialog.showMessageBox(win, { message: m === 'CSV SAVED' ? 'Saved as a CSV (CrateDigger is not installed here)' : 'Sent to CrateDigger', detail: 'The playlist that is playing now.' }); }) },
+        { label: 'Export the playlist that is playing now', click: () => exportCurrentToCrate().catch((e) => { log('export: ' + e.message); dialog.showMessageBox(win, { type: 'error', message: 'That did not work', detail: String(e.message || e) }); }).then((m) => { if (m && !/^(NOTHING|SIGN|CANCEL)/.test(m)) dialog.showMessageBox(win, { message: m === 'CSV SAVED' ? 'Saved as a CSV (CrateDigger is not installed here)' : 'Sent to CrateDigger', detail: 'The playlist that is playing now.' }); }) },
         { label: 'Send everything to CrateDigger…', click: sendEverythingToCrate },
         { label: 'Take back what I sent (not yet imported)…', click: () => takeBackFromCrate(null) },
         { label: 'Get CrateDigger', click: () => shell.openExternal(CRATE_PAGE) },
@@ -3230,8 +3371,8 @@ function menuItems() {
       { label: 'Global hotkeys (Ctrl+Alt+←/→/↓/↑, L = like, I = lyrics)', type: 'checkbox', checked: cfgOn('hotkeys', true), click: () => { toggleCfg('hotkeys', true)(); registerHotkeys(); } },
       { label: 'Snap to screen edges', type: 'checkbox', checked: cfgOn('snap', true), click: toggleCfg('snap', true) },
       { label: 'Song-change notifications', type: 'checkbox', checked: cfgOn('toasts', false), click: toggleCfg('toasts', false) },
-      ...(isWin ? [{ label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ path: process.execPath }).openAtLogin,
-        click: (mi) => { try { app.setLoginItemSettings({ openAtLogin: mi.checked, path: process.execPath, args: [app.getAppPath()] }); } catch (e) { log('login item failed: ' + e.message); } buildMenu(); } }] : []),
+      ...(isWin ? [{ label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings(startItem()).openAtLogin,
+        click: () => { try { const it = startItem(); app.setLoginItemSettings({ ...it, openAtLogin: !app.getLoginItemSettings(it).openAtLogin }); } catch (e) { log('login item failed: ' + e.message); } buildMenu(); } }] : []),
       { type: 'separator' },
       { label: 'Go back to an earlier version', submenu: (() => {
         const vs = updater.savedVersions(versionsDir()).filter((v) => v !== appVersion());
@@ -3278,15 +3419,16 @@ ipcMain.on('menu:show', (_e, kind) => {
 function buildMenu() {
   if (!win || win.isDestroyed()) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Minapp', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'Minapp', submenu: [{ role: 'about' }, { type: 'separator' }, ...(isMac ? [{ role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }] : []), { role: 'quit' }] },
     { label: 'Player', submenu: menuItems() },
-    { label: 'Edit', submenu: [{ role: 'copy' }, { role: 'paste' }] },
+    { label: 'Edit', submenu: [...(isMac ? [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }] : []), { role: 'copy' }, { role: 'paste' }, ...(isMac ? [{ role: 'selectAll' }] : [])] },
   ]));
   // Windows: the frameless player has no menu bar, so the same menu lives in the tray icon
   if (isWin) {
     try {
       if (!tray) {
-        tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
+        const ico = path.join(__dirname, 'icon.ico');
+        tray = new Tray(nativeImage.createFromPath(ico).isEmpty() ? nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }) : ico); // holds every size, so it stays sharp on scaled screens
         tray.setToolTip('Minapp');
         tray.on('click', toggleVisible);
       }
@@ -3302,7 +3444,10 @@ function restorePos(pos) {
     const a = d.workArea;
     return pos.x > a.x - 100 && pos.x < a.x + a.width - 60 && pos.y >= a.y - 4 && pos.y < a.y + a.height - 40;
   });
-  if (ok) win.setPosition(Math.round(pos.x), Math.round(pos.y));
+  if (!ok) return;
+  win.setPosition(Math.round(pos.x), Math.round(pos.y));
+  setHome({ x: Math.round(pos.x), y: Math.round(pos.y), width: winSize(275), height: winSize(116) }, 0);
+  if (Array.isArray(pos.over) && pos.over.length === 4 && pos.over.every((n) => Number.isFinite(n) && n >= 0)) home.over = pos.over;
 }
 
 app.on('activate', () => { if (win && !win.isVisible()) { win.show(); win.focus(); } });
@@ -3362,6 +3507,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, autoplayPolicy: 'no-user-gesture-required' },
   });
   restorePos(cfg.pos);
+  if (cfg.pos && !cfg.pos.player) posOld = true;
   // dropping a file on the window must never navigate away from the player
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -3392,12 +3538,14 @@ app.whenReady().then(() => {
   win.webContents.on('did-finish-load', () => {
     if (global.__minappExt) { try { fs.rmSync(global.__minappExt, { force: true }); } catch {} }
     applySize();
+    setTimeout(() => { posOld = false; }, 4000); // the panel remembered as open is back by now
     setTimeout(applyAudio, 1200); // start the visualizer / restore the equalizer once the page is up
   });
   win.on('closed', () => app.quit());
   for (const ev of ['blur', 'hide', 'minimize']) win.on(ev, stopDrags);
   win.webContents.on('did-start-navigation', () => { stopDrags(); hitRects = null; setIgnore(false); }); win.webContents.on('render-process-gone', stopDrags);
   win.on('hide', savePos);
+  win.on('session-end', () => { savePos(); eqOn = false; writeApo(true); }); // Windows shutting down: 'before-quit' does not come then, and the equalizer would stay on for the whole computer
   app.on('before-quit', savePos);
   // Equalizer comes back on its own only where it is safe: YouTube capture, or the Equalizer APO route.
   // The experimental mute-and-replay capture is always opt-in.
