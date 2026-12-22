@@ -98,6 +98,8 @@ const readCfg = () => {
   }
   return cfgCache;
 };
+// was there a settings file when Minapp started? (asked later by What's new, after this run may already have saved some)
+const hadCfg = Object.keys(readCfg()).some((k) => k !== 'lastVersion');
 const writeCfg = (p) => {
   cfgCache = { ...readCfg(), ...p };
   try {
@@ -826,7 +828,7 @@ async function spotToken(form) {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString(),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error_description || j.error || ('HTTP ' + r.status));
+  if (!r.ok) { const e = new Error(j.error_description || j.error || ('HTTP ' + r.status)); if (j.error === 'invalid_grant') e.auth = true; throw e; }
   spotAccess = j.access_token;
   spotExpires = Date.now() + (Number(j.expires_in) - 60) * 1000;
   if (j.refresh_token) writeCfg({ spotRefresh: j.refresh_token });
@@ -947,10 +949,36 @@ function disconnectSpotifyQueue() {
 let spotLists = null; // { at, data }
 async function spotApi(path, tok) {
   const r = await fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + tok } });
-  if (r.status === 429) throw new Error('Spotify is busy, try again in a moment');
-  if (r.status === 401 || r.status === 403) { const e = new Error('HTTP ' + r.status); e.auth = true; throw e; }
-  if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
+  const fail = (m, more) => Object.assign(new Error(m), { status: r.status, ...more });
+  if (r.status === 429) throw fail('Spotify is busy, try again in a moment', { retryAfter: Number(r.headers.get('retry-after')) || 2 });
+  if (r.status === 401 || r.status === 403) throw fail('HTTP ' + r.status, { auth: true });
+  if (!r.ok) throw fail('Spotify answered HTTP ' + r.status);
   return r.json();
+}
+// the same, but patient: waits as long as Spotify asks (up to 30 s) and tries again after a network error. Gives up by throwing
+async function spotRead(path, tok) {
+  for (let k = 0; ; k++) {
+    try { return await spotApi(path, tok); }
+    catch (e) {
+      const passing = !e.status || e.status === 429 || e.status >= 500, ms = e.retryAfter ? e.retryAfter * 1000 : 800 * (k + 1);
+      if (!passing || k >= 3 || ms > 30000) throw e;
+      await new Promise((r) => setTimeout(r, ms));
+    }
+  }
+}
+// every song of a playlist (or 'liked'), all pages. An error on any page is thrown: a list is never silently cut short
+async function spotPages(id, tok) {
+  const out = [];
+  let p = id === 'liked' ? '/me/tracks?limit=50' : `/playlists/${id}/items?limit=50`;
+  for (let k = 0; p; k++) {
+    let j;
+    try { j = await spotRead(p, tok); }
+    catch (e) { if (k || id === 'liked' || !e.status || e.status === 429 || e.status >= 500) throw e; j = await spotRead(`/playlists/${id}/tracks?limit=50`, tok); } // the older address
+    for (const x of j.items || []) { const t = x && (x.item || x.track); if (t) out.push(t); }
+    const next = j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
+    p = next === p ? null : next;
+  }
+  return out;
 }
 async function getSpotifyPlaylists(force) {
   const cfg = readCfg();
@@ -1051,16 +1079,8 @@ async function copyBar(on) {
   if (win && !win.isDestroyed()) { win.webContents.send('download:state', on); if (!on) win.webContents.send('download:progress', null); }
 }
 const copyNote = (i, n, title) => { if (win && !win.isDestroyed()) win.webContents.send('download:progress', { phase: 'downloading', i, n, title, pct: 100 }); };
-async function spotPlaylistTracks(id, tok) { // [{ title, artist }] of a playlist, or of Liked songs (up to 500)
-  const out = [];
-  let p = id === 'liked' ? '/me/tracks?limit=50' : `/playlists/${id}/items?limit=50`;
-  for (let k = 0; p && k < 10; k++) {
-    let j = await spotApi(p, tok).catch((e) => { if (k || id === 'liked' || e.auth) throw e; return null; });
-    if (!j && !k) j = await spotApi(`/playlists/${id}/tracks?limit=50`, tok); // the older address
-    for (const x of (j && j.items) || []) { const t = x.item || x.track; if (t && t.name) out.push({ title: t.name, artist: (t.artists || []).map((a) => a.name).join(', '), id: t.id || '', uri: t.uri || '', ms: t.duration_ms || 0, isrc: (t.external_ids && t.external_ids.isrc) || '' }); }
-    p = j && j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
-  }
-  return out;
+async function spotPlaylistTracks(id, tok) { // [{ title, artist }] of a playlist, or of Liked songs
+  return (await spotPages(id, tok)).filter((t) => t.name).map((t) => ({ title: t.name, artist: (t.artists || []).map((a) => a.name).join(', '), id: t.id || '', uri: t.uri || '', ms: t.duration_ms || 0, isrc: (t.external_ids && t.external_ids.isrc) || '' }));
 }
 // Find the best YouTube video for a song: several search lines, every result scored on artist, title and length.
 // Resolves { id, level: 'sure'|'maybe'|'none', got (what was picked), why } ; throws only if every search failed
@@ -1503,11 +1523,12 @@ ipcMain.on('sc:fail', (_e, msg) => {
 });
 ipcMain.handle('lists:all', (_e, force, wantYtm) => listsAll(force, wantYtm));
 async function listsAll(force, wantYtm) {
+  if (force && ytApi.signedIn() && ytApi.error()) ytApi.refreshPlaylists(); // it failed last time: try again (in the background)
   let spotify;
   try { spotify = readCfg().spotRefresh ? await getSpotifyPlaylists(!!force) : { status: 'login' }; } catch (e) { spotify = { status: 'error', message: e.message }; }
   const yt = readCfg().yt;
   const youtube = {
-    signedIn: ytApi.signedIn(), loading: ytApi.loading(),
+    signedIn: ytApi.signedIn(), loading: ytApi.loading(), error: ytApi.expired() ? 'auth' : ytApi.error() ? readError(new Error(ytApi.error())) : '',
     items: ytApi.signedIn() ? ytApi.playlists().map((p) => ({ id: p.id, name: p.title, n: p.count })) : [],
     link: yt && !yt.ids && (yt.list || yt.v) ? (yt.name || (yt.list ? 'Pasted playlist' : 'Pasted video')) : '',
     // copied from Spotify; a copy that is also on the YouTube account is listed once, as the account's playlist
@@ -1566,11 +1587,12 @@ ipcMain.handle('lists:search', async (_e, key, q, only) => {
   q = String(q || '').trim().slice(0, 80);
   if (!q) return [];
   if (key === 'spotify') {
-    const tok = readCfg().spotRefresh ? await spotAccessToken().catch(() => null) : null;
-    if (!tok) return [{ t: 'Connect Spotify first', kind: 'none' }];
+    let tok = null;
+    try { tok = readCfg().spotRefresh ? await spotAccessToken() : null; } catch (e) { log('search: ' + e.message); return { error: readError(e) }; }
+    if (!tok) return { error: 'auth' };
     const types = { track: 'track', album: 'album', artist: 'artist' }[only] || 'track,album,artist,playlist';
-    const j = await spotApi(`/search?type=${types}&limit=${types.includes(',') ? 5 : 10}&q=` + encodeURIComponent(q), tok).catch(() => null);
-    if (!j) return [];
+    const j = await spotApi(`/search?type=${types}&limit=${types.includes(',') ? 5 : 10}&q=` + encodeURIComponent(q), tok).catch((e) => { log('search: ' + e.message); return { error: readError(e) }; });
+    if (j.error) return j;
     const by = (x) => (x.artists && x.artists[0] ? ' - ' + x.artists[0].name : '');
     const items = (k) => ((j[k] && j[k].items) || []).filter(Boolean);
     return [
@@ -1583,12 +1605,12 @@ ipcMain.handle('lists:search', async (_e, key, q, only) => {
   if (key === 'youtube' || key === 'ytmusic') {
     let list = await ytQuickSearch(q); // YouTube's own results page: about a second
     if (!list.length) list = await Promise.race([library.ytEntries('ytsearch12:' + q).catch(() => []), new Promise((r) => setTimeout(() => r([]), 20000))]); // the downloader's search: slower (given 20 s), but a second way in
-    if (!list.length) return [{ t: 'YouTube did not answer. Try again in a moment.', kind: 'none' }];
+    if (!list.length) return { error: 'net' };
     return list.map((v) => ({ t: v.title + (v.channel ? ' - ' + v.channel : ''), kind: key, id: v.id, all: list.map((x) => x.id) }));
   }
   if (key === 'soundcloud') {
-    try { const list = await sc.search(q, 15); return list.length ? list.map((t, i) => ({ t: t.title + (t.artist ? ' - ' + t.artist : ''), kind: 'soundcloud', tracks: list, i })) : [{ t: 'Nothing found on SoundCloud', kind: 'none' }]; }
-    catch (e) { return [{ t: 'SoundCloud did not answer. Try again in a moment.', kind: 'none' }]; }
+    try { const list = await sc.search(q, 15); return list.length ? list.map((t, i) => ({ t: t.title + (t.artist ? ' - ' + t.artist : ''), kind: 'soundcloud', tracks: list, i })) : []; }
+    catch (e) { log('search: ' + e.message); return { error: readError(e) }; }
   }
   const n = (x) => x.toLowerCase();
   const out = [];
@@ -1619,47 +1641,59 @@ ipcMain.handle('spotify:addlink', async () => {
   spotLists = null;
   return true;
 });
-ipcMain.handle('lists:songs', (_e, kind, id) => listSongs(kind, id));
+// why a list could not be read, for the panel: 'auth' (sign in again), 'limit' (YouTube's daily allowance) or 'net' (try again)
+const readError = (e) => (e && e.auth ? 'auth' : /quota/i.test((e && e.message) || '') ? 'limit' : 'net');
+ipcMain.handle('lists:songs', async (_e, kind, id) => {
+  try { const songs = await listSongs(kind, id); return { songs, partial: songs.partial || 0 }; }
+  catch (e) { log('list songs (' + kind + '): ' + ((e && e.message) || e)); return { songs: [], error: readError(e) }; }
+});
 async function listSongs(kind, id) {
   const by = (t) => (t.artist ? t.title + ' - ' + t.artist : t.title);
   if (kind === 'spotify') {
-    const tok = readCfg().spotRefresh ? await spotAccessToken().catch(() => null) : null;
-    if (!tok) return [];
+    const tok = readCfg().spotRefresh ? await spotAccessToken() : null;
+    if (!tok) throw Object.assign(new Error('Connect Spotify first'), { auth: true });
     const liked = /^spotify:user:/.test(id), pid = liked ? 'liked' : String(id).split(':').pop();
-    const out = [];
-    let p = liked ? '/me/tracks?limit=50' : `/playlists/${pid}/items?limit=50`;
-    for (let k = 0; p && k < 20; k++) {
-      let j = await spotApi(p, tok).catch(() => null);
-      if (!j && !k && !liked) j = await spotApi(`/playlists/${pid}/tracks?limit=50`, tok).catch(() => null);
-      for (const x of (j && j.items) || []) { const t = x.item || x.track; if (t && t.uri) out.push({ t: by({ title: t.name, artist: t.artists && t.artists[0] ? t.artists[0].name : '' }), title: t.name, artist: t.artists && t.artists[0] ? t.artists[0].name : '', artists: (t.artists || []).map((a) => a.name).join(';'), album: (t.album && t.album.name) || '', released: (t.album && t.album.release_date) || '', ms: t.duration_ms || 0, kind: 'spotify', uri: t.uri, ctx: id }); }
-      p = j && j.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
+    let out = [], why = null;
+    try {
+      out = (await spotPages(pid, tok)).filter((t) => t.uri).map((t) => { const a0 = t.artists && t.artists[0] ? t.artists[0].name : ''; return { t: by({ title: t.name, artist: a0 }), title: t.name, artist: a0, artists: (t.artists || []).map((a) => a.name).join(';'), album: (t.album && t.album.name) || '', released: (t.album && t.album.release_date) || '', ms: t.duration_ms || 0, kind: 'spotify', uri: t.uri, ctx: id }; });
+    } catch (e) { if (liked || ![403, 404].includes(e.status)) throw e; why = e; } // refused: a playlist Spotify does not open to apps
+    if (why) {
+      out = (await spotEmbedSongs(pid)).songs.map((t) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'spotify', uri: t.uri, ctx: id }));
+      if (!out.length) throw new Error('Spotify does not share the songs of this playlist');
+      const known = spotLists && (spotLists.data.items || []).find((x) => x.id === pid), total = known && known.tracks;
+      if (total ? out.length < total : out.length >= 100) out.partial = total || true; // the public page stops at 100 songs
     }
-    if (!out.length && !liked) for (const t of (await spotEmbedSongs(pid)).songs) out.push({ t: by(t), title: t.title, artist: t.artist, kind: 'spotify', uri: t.uri, ctx: id });
     return out;
   }
   if (kind === 'local') return library.tracks(String(id || '')).map((t, i) => { const m = /^(.+?) - (.+)$/.exec(t.title || ''); return { t: t.title, artist: m ? m[1] : '', title: m ? m[2] : t.title, album: String(id || ''), kind: 'local', list: id, i }; });
   if (kind === 'soundcloud') {
-    try { return (await scTracksCached(String(id || ''))).map((t, i) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'soundcloud', list: id, i })); } catch (e) { log('soundcloud songs: ' + e.message); return []; }
+    try { return (await scTracksCached(String(id || ''))).map((t, i) => ({ t: by(t), title: t.title, artist: t.artist, kind: 'soundcloud', list: id, i })); } catch (e) { log('soundcloud songs: ' + e.message); throw e; }
   }
   let vids = [];
   try {
     if (kind === 'ytmusic') return await ytmSongs(String(id || ''));
     if (kind === 'youtube') vids = await ytApi.titles(await ytApi.videoIds(id));
     else if (kind === 'ytlink') { const t = readCfg().yt || {}; vids = await library.ytEntries(t.list ? 'https://www.youtube.com/playlist?list=' + t.list : 'https://www.youtube.com/watch?v=' + t.v); }
-    else if (kind === 'ytsaved') { const l = (readCfg().ytLists || []).find((x) => x.name === id); if (l) vids = ytApi.signedIn() ? await ytApi.titles(l.ids) : []; }
-  } catch (e) { log('playlist songs: ' + e.message); }
+    else if (kind === 'ytsaved') { const l = (readCfg().ytLists || []).find((x) => x.name === id); if (l && !ytApi.signedIn()) throw Object.assign(new Error('Sign in to YouTube to see the song names'), { auth: true }); if (l) vids = await ytApi.titles(l.ids); }
+  } catch (e) { log('playlist songs: ' + e.message); throw e; }
   const all = vids.map((v) => v.id);
   return vids.map((v) => ({ t: v.title, title: v.title, link: v.id && /^[\w-]{11}$/.test(v.id) ? 'https://www.youtube.com/watch?v=' + v.id : '', kind: kind === 'ytmusic' ? 'ytmusic' : 'youtube', id: v.id, all, list: kind === 'ytmusic' ? id : '' }));
 }
 // right-click bar in the playlist window: download / CSV for Crate Digger / port to another service
 const csvFileName = (name) => String(name).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.csv';
 function csvCell(v) { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
-async function exportCsv(kind, id, name, toInbox) {
-  const rows = await listSongs(kind, id);
+async function exportCsv(kind, id, name, toInbox, many) { // the file made, null when there was nothing, false when the user said no
+  const rows = await listSongs(kind, id); // throws when any part of the list could not be read, so a CSV is never cut short by an error
+  if (rows.partial) {
+    if (many) throw new Error(`Only the first ${rows.length} songs can be read`);
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: [`Export the first ${rows.length}`, 'Cancel'], defaultId: 1, cancelId: 1, message: `"${name}" can only be read in part`, detail: `Minapp can read the first ${rows.length} songs${rows.partial > 1 ? ' of ' + rows.partial : ''}; there may be more. For a complete export of a Spotify playlist, copy its songs into a playlist of your own in Spotify and export that one.` });
+    if (r.response !== 0) return false;
+  }
   if (!rows.length && toInbox) return null;
-  if (!rows.length) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: `Minapp could not read the songs of "${name}" (sign in first?).` }); return; }
+  if (!rows.length) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: `Minapp could not read the songs of "${name}" (sign in first?).` }); return null; }
   return writeCsv(rows, name, toInbox);
 }
+const csvWords = (f) => (f ? 'CSV SAVED' : f === false ? 'CANCELLED' : 'NOTHING TO EXPORT');
 function writeCsv(rows, name, toInbox) {
   // the layout CrateDigger imports (an Exportify-style Spotify export): "Track Name" and "Artist Name(s)" are required, several artists are separated by ";"
   const split = (r) => { if (r.title || r.artist) return [r.title || '', r.artists || r.artist || '']; const m = /^(.*) - ([^-]+)$/.exec(r.t || ''); return m ? [m[1], m[2]] : [r.t || '', '']; };
@@ -1680,11 +1714,11 @@ const crateInstalled = () => isMac && (!!crateApp() || fs.existsSync(crateHome()
 const CRATE_PAGE = 'https://github.com/vmihai2009-jpg/CrateDigger';
 function openCrate() { const a = crateApp(); if (a) execFile('open', [a], () => {}); }
 async function sendToCrate(lists) { // lists: [{ kind, id, name }]
-  let sent = 0, songs = 0;
+  let sent = 0, songs = 0, no = false; const failed = [];
   for (const l of lists) {
-    try { const f = await exportCsv(l.kind, l.id, l.name, true); if (f) { sent++; songs += Math.max(0, fs.readFileSync(f, 'utf8').split('\n').length - 2); } } catch (e) { log('send to cratedigger: ' + l.name + ': ' + e.message); }
+    try { const f = await exportCsv(l.kind, l.id, l.name, true, lists.length > 1); if (f === false) no = true; if (f) { sent++; songs += Math.max(0, fs.readFileSync(f, 'utf8').split('\n').length - 2); } } catch (e) { log('send to cratedigger: ' + l.name + ': ' + e.message); failed.push({ name: l.name, reason: String(e.message || e) }); }
   }
-  return { sent, songs };
+  return { sent, songs, failed, no };
 }
 // what Minapp is playing right now, as a playlist it can export: { kind, id, name } or null (with a reason for the message)
 async function currentListSpec() {
@@ -1715,6 +1749,13 @@ async function currentListSpec() {
   }
   return { why: 'No playlist is playing.' };
 }
+// one playlist to CrateDigger; the words for the panel. A list that could not be read is an error (shown by the caller), not "nothing"
+async function sendOneToCrate(spec) {
+  const r = await sendToCrate([spec]);
+  if (r.failed.length) throw new Error(r.failed[0].reason);
+  if (!r.sent) return r.no ? 'CANCELLED' : 'NOTHING TO SEND';
+  openCrate(); return 'SENT TO CRATEDIGGER';
+}
 async function exportCurrentToCrate() {
   const spec = await currentListSpec();
   if (!spec.kind) { dialog.showMessageBox(win, { message: 'Nothing to export', detail: spec.why }); return 'NOTHING TO EXPORT'; }
@@ -1726,8 +1767,8 @@ async function exportCurrentToCrate() {
     if (crateInstalled()) { openCrate(); return 'SENT TO CRATEDIGGER'; }
     return f ? 'CSV SAVED' : 'DID NOT WORK';
   }
-  if (crateInstalled()) { const r = await sendToCrate([spec]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
-  await exportCsv(spec.kind, spec.id, spec.name); return 'CSV SAVED';
+  if (crateInstalled()) return sendOneToCrate(spec);
+  return csvWords(await exportCsv(spec.kind, spec.id, spec.name));
 }
 // ---------- taking back what was sent to CrateDigger ----------
 // Minapp only hands CrateDigger CSV files in its inbox folder. A file still sitting there has not been imported yet and can be removed.
@@ -1791,7 +1832,7 @@ async function sendEverythingToCrate() {
   const res = await sendToCrate(all);
   try { win.setTitle('Minapp'); } catch {}
   openCrate();
-  dialog.showMessageBox(win, { message: `Sent ${res.sent} of ${all.length} playlists to CrateDigger`, detail: `About ${res.songs} songs. CrateDigger picks them up when it opens (it was just opened for you).` });
+  dialog.showMessageBox(win, { message: `Sent ${res.sent} of ${all.length} playlists to CrateDigger`, detail: `About ${res.songs} songs. CrateDigger picks them up when it opens (it was just opened for you).` + (res.failed.length ? `\n\nNot sent, because they could not be read completely (try these again later):\n` + res.failed.slice(0, 10).map((f) => '• ' + f.name).join('\n') + (res.failed.length > 10 ? `\n…and ${res.failed.length - 10} more` : '') : '') });
 }
 // ---------- right-click a song: Export > Spotify / YouTube > playlist, Download > YouTube / CrateDigger ----------
 // the song comes from the panel as { title, artist, t (the line shown), kind, uri, id, album, ms, list, i }
@@ -1862,8 +1903,9 @@ ipcMain.handle('lists:action', async (_e, action, kind, id, name) => {
     if (action === 'delete') return await deleteList(kind, id, nm);
     if (action === 'crate-remove') return await takeBackFromCrate([nm]);
     if (action === 'crate-current') return await exportCurrentToCrate();
-    if (action === 'port-crate' && crateInstalled()) { const r = await sendToCrate([{ kind, id, name: nm }]); if (r.sent) { openCrate(); return 'SENT TO CRATEDIGGER'; } return 'NOTHING TO SEND'; }
-    if (action === 'csv' || action === 'port-crate') { await exportCsv(kind, id, nm); return 'CSV SAVED'; }
+    if (action === 'port-crate' && crateInstalled()) return await sendOneToCrate({ kind, id, name: nm });
+    if (action === 'csv' || action === 'port-crate') return csvWords(await exportCsv(kind, id, nm));
+    if ((copying || downloading) && (action.startsWith('port-') || (action === 'download' && kind !== 'local'))) return 'A DOWNLOAD IS RUNNING';
     if (action === 'port-sorted' && !readCfg().expOn) { experimentalMenu(); return null; }
     if (action.startsWith('port-')) { await listsPlay('copy-' + kind, id, nm, action.slice(5)); return null; }
     if (action === 'download') {
@@ -1977,8 +2019,10 @@ async function ytmSongs(id) {
     }
     const token = findAll(res.json, 'continuationCommand').map((c) => c.token).find(Boolean) || findAll(res.json, 'nextContinuationData').map((c) => c.continuation).find(Boolean);
     if (!token) break;
+    if (page === 14) { out.partial = true; break; }
     res = await ytmBrowse({ continuation: token });
   }
+  if (!res || !res.json) throw Object.assign(new Error('YouTube Music: ' + ((res && res.err) || 'no answer')), { auth: !!res && res.err === 'signin' });
   return out;
 }
 
@@ -2042,7 +2086,7 @@ async function listsPlay(kind, id, name, preTo) {
       Menu.buildFromTemplate(items).popup({ window: win, callback: () => { stopDrags(); menuAt = Date.now(); try { win.webContents.send('win:release'); } catch {} if (!picked) resolve(null); } });
     });
     if (!to) { if (preTo) dialog.showMessageBox(win, { message: 'That list is already on ' + ({ spotify: 'Spotify', youtube: 'YouTube', soundcloud: 'SoundCloud' }[preTo] || 'that service') }); return; }
-    if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) { const r = await sendToCrate([{ kind: k, id, name: nm }]); if (r.sent) openCrate(); return; } await exportCsv(k, id, nm); return; }
+    if (to === 'crate') { const k = what === 'ytmusic' ? 'ytmusic' : what; if (crateInstalled()) await sendOneToCrate({ kind: k, id, name: nm }); else await exportCsv(k, id, nm); return; }
     if (to === 'spotdl') return spotDownload(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), nm);
     if (to === 'sorted') return spotSortedCopy(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), nm);
     if (to === 'download') {
@@ -2235,8 +2279,9 @@ async function openYouTube(target) {
   const qs = new URLSearchParams();
   if (target.list) qs.set('list', target.list);
   if (target.v) qs.set('v', target.v);
-  if (target.ids) qs.set('ids', target.ids.join(','));
-  const url = `http://localhost:${ytPort}/yt.html?${qs}`;
+  qs.set('n', String(Date.now())); // always a fresh page, also when only the part after # differs
+  // a long list goes after the #: that part stays in the window, while a long address would be refused by the little server
+  const url = `http://localhost:${ytPort}/yt.html?${qs}` + (target.ids ? '#ids=' + target.ids.join(',') : '');
   ytState = { status: 'closed' };
   if (!ytWin) {
     ytWin = new BrowserWindow({
@@ -2492,8 +2537,7 @@ function whatsNew() {
   const cfg0 = readCfg(), cur = appVersion();
   // versions before 1.8.8 did not record which version ran last: an existing setup (it has settings) then gets the whole
   // history, so nothing is missed when coming from an old version
-  const existing = Object.keys(cfg0).some((k) => k !== 'lastVersion');
-  const last = cfg0.lastVersion || (existing ? '0.0.0' : null);
+  const last = cfg0.lastVersion || (hadCfg ? '0.0.0' : null);
   if (last === cur) return;
   writeCfg({ lastVersion: cur });
   if (!last || !updater.newer(cur, last)) return; // first install: nothing to compare with
@@ -3219,7 +3263,7 @@ function menuItems() {
     { type: 'separator' },
     { label: 'Export', submenu: [
       { label: 'CrateDigger', submenu: [
-        { label: 'Export the playlist that is playing now', click: () => exportCurrentToCrate().then((m) => { if (m && !/^(NOTHING|SIGN)/.test(m)) dialog.showMessageBox(win, { message: m === 'CSV SAVED' ? 'Saved as a CSV (CrateDigger is not installed here)' : 'Sent to CrateDigger', detail: 'The playlist that is playing now.' }); }) },
+        { label: 'Export the playlist that is playing now', click: () => exportCurrentToCrate().catch((e) => { log('export: ' + e.message); dialog.showMessageBox(win, { type: 'error', message: 'That did not work', detail: String(e.message || e) }); }).then((m) => { if (m && !/^(NOTHING|SIGN|CANCEL)/.test(m)) dialog.showMessageBox(win, { message: m === 'CSV SAVED' ? 'Saved as a CSV (CrateDigger is not installed here)' : 'Sent to CrateDigger', detail: 'The playlist that is playing now.' }); }) },
         { label: 'Send everything to CrateDigger…', click: sendEverythingToCrate },
         { label: 'Take back what I sent (not yet imported)…', click: () => takeBackFromCrate(null) },
         { label: 'Get CrateDigger', click: () => shell.openExternal(CRATE_PAGE) },

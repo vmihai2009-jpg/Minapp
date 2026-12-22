@@ -21,7 +21,7 @@ export function initPlaylistView(webamp, api) {
   try { tools = localStorage.getItem('minapp.pvTools') !== '0'; } catch {}
   try { const t = localStorage.getItem('minapp.pvTab'); if (TABS.some((x) => x[0] === t)) tab = t; } catch {}
   let root = null, left = null, right = null, line = null, data = null, loadedAt = 0, skinKey = '';
-  let pick = { kind: 'queue' }, songs = null, results = null, busy = false, find = null, sort = 'order', sortOpen = false;
+  let pick = { kind: 'queue' }, songs = null, results = null, busy = false, find = null, sort = 'order', sortOpen = false, searchNo = 0, listErr = '', partial = 0;
   let lTop = 0, rTop = 0, lHover = -1, rHover = -1, lRows = [], rRows = [], flash = '', flashUntil = 0;
   let queue = { hist: [], cur: null, q: [] }, qSig = '', rMax = 0, barSet = -1;
   const open = { spotify: true, youtube: false, ytmusic: false, soundcloud: false, local: false };
@@ -46,9 +46,12 @@ export function initPlaylistView(webamp, api) {
     if (sp && sp.status === 'ok') spl = [{ t: 'Liked songs', kind: 'spotify', id: `spotify:user:${sp.userId}:collection` }, ...sp.items.map((p) => ({ t: p.name, kind: 'spotify', id: 'spotify:playlist:' + p.id })),
       { t: '[ Add a Spotify-made playlist ]', kind: 'spotaddlink', act: true }]; // Daily Mix and the like: Spotify does not list them for apps
     else if (sp && (sp.status === 'login' || sp.status === 'rescope')) spl = [{ t: '[ Connect ]', kind: 'spotconnect', act: true }];
+    else if (sp) spl = [{ t: '[ Could not reach: retry ]', kind: 'reload', act: true }];
     folder('spotify', 'SPOTIFY', spl, 'Could not load');
     const yt = data && data.youtube, ytl = [];
     if (yt) {
+      if (yt.error === 'auth') ytl.push({ t: '[ Sign in again ]', kind: 'ytsignin', act: true });
+      else if (yt.error) ytl.push({ t: yt.error === 'limit' ? '[ Daily limit reached: retry ]' : '[ Could not reach: retry ]', kind: 'reload', act: true });
       if (yt.link) ytl.push({ t: yt.link, kind: 'ytlink' });
       for (const p of yt.items) ytl.push({ t: p.name, kind: 'youtube', id: p.id });
       for (const p of yt.saved || []) ytl.push({ t: p.name, kind: 'ytsaved', id: p.name });
@@ -85,11 +88,13 @@ export function initPlaylistView(webamp, api) {
       if (!list.length) { rRows.push({ t: 'Nothing is playing.', dim: true }); return; }
     } else if (pick.kind === 'search') {
       if (busy) { rRows.push({ t: 'Searching...', dim: true }); return; }
+      if (listErr) { errorRows(pick.key); return; }
       if (!results) { rRows.push({ t: find === null ? 'Press FIND to search ' + pick.name + '.' : 'Type, then Enter to search ' + pick.name + '.', dim: true }); return; }
       list = results.map((r) => ({ t: r.t, found: r }));
       if (!list.length) { rRows.push({ t: 'Nothing found.', dim: true }); return; }
     } else {
       if (!songs) { rRows.push({ t: 'Loading songs...', dim: true }); return; }
+      if (listErr) { errorRows(pick.kind); return; }
       list = songs.map((s) => ({ t: s.t, found: s }));
       if (!list.length) { rRows.push({ t: 'No songs.', dim: true }); return; }
     }
@@ -105,6 +110,14 @@ export function initPlaylistView(webamp, api) {
       const secs = list.reduce((a, r) => a + (r.d || 0), 0), h = Math.floor(secs / 3600);
       rRows.push({ t: `${list.length} songs` + (secs ? ' \u00b7 ' + (h ? h + ':' + String(Math.floor(secs / 60) % 60).padStart(2, '0') + ':' + String(Math.round(secs) % 60).padStart(2, '0') : mmss(secs)) : ''), dim: true, mid: true });
     }
+    if (partial && pick.kind !== 'queue' && pick.kind !== 'search') rRows.push({ t: partial > 1 ? `Only the first ${songs.length} of ${partial} can be read` : `Only the first ${songs.length} can be read`, dim: true, mid: true });
+  }
+  // a list or search that failed says so (it is not an empty list), with a row to click
+  function errorRows(kind) {
+    const where = { spotify: 'Spotify', youtube: 'YouTube', ytsaved: 'YouTube', ytlink: 'YouTube', ytmusic: 'YouTube Music', soundcloud: 'SoundCloud' }[kind] || 'it';
+    const auth = { spotify: 'spotconnect', youtube: 'ytsignin', ytsaved: 'ytsignin', ytmusic: 'ytmsignin', soundcloud: 'scsignin' }[kind];
+    if (listErr === 'auth' && auth) rRows.push({ t: `${where} needs you to sign in again.`, dim: true }, { t: '[ Sign in ]', go: auth });
+    else rRows.push({ t: listErr === 'limit' ? "YouTube's daily limit is reached. Try tomorrow." : `Could not reach ${where}.`, dim: true }, { t: '[ Try again ]', go: 'retry' });
   }
 
   // ---------- drawing ----------
@@ -118,7 +131,7 @@ export function initPlaylistView(webamp, api) {
     rows.slice(top, top + vis).forEach((r, i) => {
       const d = document.createElement('div');
       const picked = side === 'L' && !r.dim && (r.kind || r.folder) && same(r.folder ? { kind: 'search', folder: r.folder } : r);
-      const live = side === 'L' ? !r.dim : !!(r.found || (r.off && !r.hint));
+      const live = side === 'L' ? !r.dim : !!(r.found || r.go || (r.off && !r.hint));
       const on = picked || r.now || (live && top + i === hover);
       d.dataset.i = String(top + i);
       d.style.cssText = `position:absolute;left:0;right:0;top:${i * ROW}px;height:${ROW}px;line-height:${ROW}px;white-space:nowrap;overflow:hidden;padding:0 3px;box-sizing:border-box;display:flex;` +
@@ -213,7 +226,7 @@ export function initPlaylistView(webamp, api) {
     const w = win(), tracks = w && w.querySelector('.playlist-tracks');
     const show = !!(tracks && w.offsetParent !== null);
     document.documentElement.classList.toggle('pv-on', show);
-    if (!show) { if (root) root.style.display = 'none'; if (gripEl) gripEl.style.display = 'none'; hideButtons(); return; }
+    if (!show) { if (root) root.style.display = 'none'; if (gripEl) gripEl.style.display = 'none'; hideButtons(); drawFlash(); return; }
     if (!root) build();
     // the first time: make the window wider so the libraries fit beside the songs (it can still be resized)
     try {
@@ -253,6 +266,7 @@ export function initPlaylistView(webamp, api) {
     if (tools) buttons(false); else { hideButtons(); if (menuOpen) closeMenu(); }
     extras();
     grip(w);
+    drawFlash(); // a note that stays follows the window
     try { // the scrollbar was dragged
       const pos = webamp.store.getState().display.playlistScrollPosition;
       if (barSet >= 0 && Math.abs(pos - barSet) > 0.5) { barSet = pos; rTop = Math.round((pos / 100) * rMax); draw(); }
@@ -325,8 +339,9 @@ export function initPlaylistView(webamp, api) {
       if (!twice) { open[r.folder] = !open[r.folder]; try { localStorage.setItem('minapp.pvOpen', JSON.stringify(open)); } catch {} }
       if (r.folder === 'ytmusic' && open.ytmusic && !twice) load(false); // YouTube Music is only read once its folder is opened
       pick = { kind: 'search', key: r.folder, folder: r.folder, name: { spotify: 'Spotify', youtube: 'YouTube', ytmusic: 'YouTube Music', soundcloud: 'SoundCloud', local: 'your files' }[r.folder] };
-      results = null; rTop = 0; draw(); return;
+      results = null; listErr = ''; busy = false; searchNo++; rTop = 0; draw(); return; // a search still running belongs to the folder that was left
     }
+    if (r.kind === 'reload') { load(true); return; }
     if (r.kind === 'spotaddlink') { api.spotAddLink().then((ok) => { if (ok) load(true); }).catch(() => {}); return; }
     if (r.kind === 'scaddlink') { api.listsPlay('scaddlink', '', '').then(() => load(true)).catch(() => {}); return; }
     if (r.act) { api.listsPlay(r.kind, r.id || '', r.t.trim()).then(() => load(true)).catch(() => {}); return; }
@@ -335,11 +350,19 @@ export function initPlaylistView(webamp, api) {
     if (same(r)) return;
     const mine = pick = { kind: r.kind, id: r.id || '', name: r.t.trim() };
     try { localStorage.setItem('minapp.pvPick', JSON.stringify(pick)); } catch {}
-    songs = null; rTop = 0; draw();
-    api.listsSongs(r.kind, r.id || '').then((x) => { if (pick === mine) { songs = x || []; draw(); } }).catch(() => { if (pick === mine) { songs = []; draw(); } });
+    readSongs(mine);
+  }
+  function readSongs(mine) {
+    songs = null; listErr = ''; partial = 0; rTop = 0; draw();
+    api.listsSongs(mine.kind, mine.id).catch(() => ({ songs: [], error: 'net' })).then((x) => { if (pick === mine) { songs = (x && x.songs) || []; listErr = (x && x.error) || ''; partial = (x && Number(x.partial)) || 0; draw(); } });
   }
   function clickRight(r) {
     if (!r) return;
+    if (r.go) {
+      const again = () => { if (pick.kind === 'search') { if (find && find.trim()) search(); else { listErr = ''; draw(); } } else if (pick.kind !== 'queue') readSongs(pick); };
+      if (r.go === 'retry') again(); else api.listsPlay(r.go, '', '').then(() => { load(true); again(); }).catch(() => {});
+      return;
+    }
     if (r.off && !r.hint && window.__queueJump) { window.__queueJump(r.off); say(r.off > 0 ? 'JUMPING' : 'GOING BACK'); return; }
     if (r.found) { say('PLAYING'); api.listsFound(r.found).catch((e) => api.log('play failed: ' + (e && e.message))); }
   }
@@ -413,32 +436,45 @@ export function initPlaylistView(webamp, api) {
   }
   const shuffleOn = () => { try { return !!webamp.store.getState().media.shuffle; } catch { return false; } };
   function chooseSort(k) {
-    if (k === 'shuffle') { const sh = document.querySelector('#webamp #shuffle'); if (sh) sh.click(); say(shuffleOn() ? 'SHUFFLE OFF' : 'SHUFFLE ON'); }
+    if (k === 'shuffle') { const sh = document.querySelector('#webamp #shuffle'); const was = shuffleOn(); if (sh) sh.click(); say(was ? 'SHUFFLE OFF' : 'SHUFFLE ON'); }
     else sort = sort === k ? 'order' : k;
     sortOpen = false; rTop = 0; draw();
   }
   function press(word) {
     if ((word === 'FIND' || word === 'SORT') && tab !== 'library' && tab !== 'playlist') setTab('library');
-    if (word === 'FIND') { find = find === null ? '' : null; sortOpen = false; if (find === null && pick.kind === 'search') results = null; rTop = 0; }
+    if (word === 'FIND') { find = find === null ? '' : null; sortOpen = false; if (find === null && pick.kind === 'search') { results = null; listErr = ''; } rTop = 0; }
     else if (word === 'SORT') sortOpen = !sortOpen;
     else if (word === 'LIKE') { api.queueLike().then(say, () => say('COULD NOT SAVE')); return; }
     else if (word === 'MENU') { toggleMenu(); return; }
     else if (word === 'ADD') {
-      if (!['spotify', 'youtube', 'ytmusic', 'local'].includes(pick.kind)) { say('PICK A PLAYLIST ON THE LEFT'); return; }
-      say('ADDING...'); api.listsAddCurrent(pick.kind, pick.id).then(say, () => say('COULD NOT ADD')); return;
+      if (!['spotify', 'youtube', 'ytmusic', 'local'].includes(pick.kind)) { if (tab !== 'library') setTab('library'); say('PICK A PLAYLIST ON THE LEFT'); return; }
+      working('ADDING...', api.listsAddCurrent(pick.kind, pick.id), 'COULD NOT ADD'); return;
     }
     draw();
   }
-  // a short note in the title bar's place for a few seconds (LIKED, COPYING...)
-  function say(t) {
-    flash = String(t || ''); flashUntil = Date.now() + 3000;
+  // a short note on the last line for a few seconds (LIKED, COPYING...)
+  function say(t) { flash = String(t || ''); flashUntil = Date.now() + 3000; drawFlash(); setTimeout(drawFlash, 3100); }
+  // a note that stays until the job answers with its result, or until the download strip takes over showing the progress
+  let job = null;
+  function working(t, promise, failed = 'DID NOT WORK') {
+    const mine = job = { t }; flash = ''; drawFlash();
+    const end = (m) => { if (job === mine) job = null; if (m) say(m); else drawFlash(); };
+    return Promise.resolve(promise).then(end, () => end(failed));
+  }
+  let flashKey = '';
+  function drawFlash() {
     let f = document.getElementById('pv-flash');
-    const w = win(); if (!w) return;
-    if (!f) { f = document.createElement('div'); f.id = 'pv-flash'; (document.getElementById('webamp') || document.body).appendChild(f); }
+    const strip = document.getElementById('dl-panel');
+    if (job && strip && strip.style.display !== 'none') job = null;
+    const t = flash && Date.now() < flashUntil ? flash : job ? job.t : '';
+    if (!t || !root || !win() || root.style.display === 'none') { if (f) f.remove(); flashKey = ''; return; }
     const r = root.getBoundingClientRect(), { bg, fg, cur, font } = colours();
+    const key = [t, r.left, r.bottom, r.width, bg, fg, cur, font].join();
+    if (f && key === flashKey) return;
+    flashKey = key;
+    if (!f) { f = document.createElement('div'); f.id = 'pv-flash'; (document.getElementById('webamp') || document.body).appendChild(f); }
     f.style.cssText = `position:fixed;left:${r.left}px;top:${r.bottom - ROW}px;width:${r.width}px;height:${ROW}px;line-height:${ROW}px;z-index:31;background:${bg};border-top:1px solid ${fg};color:${cur};font:${FS}px ${font},Arial,sans-serif;text-align:center;pointer-events:none;`;
-    setPixel(f, flash, cur);
-    setTimeout(() => { if (Date.now() >= flashUntil && f) f.remove(); }, 3100);
+    setPixel(f, t, cur);
   }
 
   // ---------- keys: Cmd/Ctrl+F finds; with the pointer over the list, up / down move and Enter plays ----------
@@ -462,7 +498,7 @@ export function initPlaylistView(webamp, api) {
   // ---------- typing while FIND is on ----------
   document.addEventListener('keydown', (e) => {
     if (!root || root.style.display === 'none' || (find === null && !sortOpen) || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'Escape') { find = null; sortOpen = false; if (pick.kind === 'search') results = null; }
+    if (e.key === 'Escape') { find = null; sortOpen = false; if (pick.kind === 'search') { results = null; listErr = ''; } }
     else if (find === null) return;
     else if (e.key === 'Enter') {
       if (pick.kind === 'search' && find.trim()) { search(); }
@@ -474,11 +510,11 @@ export function initPlaylistView(webamp, api) {
     rTop = 0; draw();
   }, true);
   async function search() {
-    const p = pick; busy = true; results = null; draw();
-    let res = [];
-    try { res = await api.listsSearch(p.key, find.trim(), ''); } catch (err) { api.log('search failed: ' + (err && err.message)); }
-    if (pick !== p) return;
-    busy = false; results = res || []; draw();
+    const mine = ++searchNo; busy = true; results = null; listErr = ''; draw();
+    let res = { error: 'net' };
+    try { res = await api.listsSearch(pick.key, find.trim(), ''); } catch (err) { api.log('search failed: ' + (err && err.message)); }
+    if (mine !== searchNo) return;
+    busy = false; listErr = (res && res.error) || ''; results = Array.isArray(res) ? res : []; draw();
   }
 
   let restored = false, ytmTries = 0;
@@ -486,15 +522,14 @@ export function initPlaylistView(webamp, api) {
     loadedAt = Date.now();
     try { data = await api.listsAll(!!force, !!open.ytmusic); } catch (e) { api.log('playlists failed: ' + (e && e.message)); }
     // YouTube Music is read in the background: ask again shortly while it is still loading
-    if (data && data.ytmusic && data.ytmusic.loading && ytmTries < 8) { ytmTries++; setTimeout(() => load(false), 4000); } else ytmTries = 0;
+    if (data && ((data.ytmusic && data.ytmusic.loading) || (data.youtube && data.youtube.loading)) && ytmTries < 8) { ytmTries++; setTimeout(() => load(false), 4000); } else ytmTries = 0;
     if (!restored) { // open LIBRARY on the playlist that was open last time
       restored = true;
       try {
         const p = JSON.parse(localStorage.getItem('minapp.pvPick') || 'null');
         if (p && ['spotify', 'youtube', 'ytmusic', 'ytsaved', 'soundcloud', 'local'].includes(p.kind) && pick.kind === 'queue') {
           const mine = pick = { kind: p.kind, id: String(p.id || ''), name: String(p.name || '') };
-          songs = null;
-          api.listsSongs(mine.kind, mine.id).then((x) => { if (pick === mine) { songs = x || []; draw(); } }).catch(() => { if (pick === mine) { songs = []; draw(); } });
+          readSongs(mine);
         }
       } catch {}
     }
@@ -647,14 +682,14 @@ export function initPlaylistView(webamp, api) {
   function popAct(it) {
     if (!it || !it.act || it.off || !popCtx) return;
     const f = popCtx; closePop();
-    if (f.song && it.act === 'crate-current') { say('EXPORTING...'); api.listsAction('crate-current', '', '', '').then((m) => { if (m) say(m); }, () => say('DID NOT WORK')); return; }
+    if (f.song && it.act === 'crate-current') { working('EXPORTING...', api.listsAction('crate-current', '', '', '')); return; }
     if (f.song) {
-      say(it.act.startsWith('export') ? 'ADDING...' : it.act === 'download-crate' ? 'SENDING...' : 'LOOKING ON YOUTUBE...');
-      api.songAction(it.act, f.song, it.target || '').then((m) => { if (m) say(m); if (it.act.startsWith('export')) load(true); }, () => say('DID NOT WORK'));
+      working(it.act.startsWith('export') ? 'ADDING...' : it.act === 'download-crate' ? 'SENDING...' : 'LOOKING ON YOUTUBE...', api.songAction(it.act, f.song, it.target || ''))
+        .then(() => { if (it.act.startsWith('export')) load(true); });
       return;
     }
-    say(it.act === 'download' ? 'DOWNLOAD...' : it.act === 'csv' || it.act === 'port-crate' ? 'WRITING CSV...' : it.act === 'delete' || it.act === 'crate-remove' ? 'ASKING...' : 'PORT: WORKING...');
-    api.listsAction(it.act, f.kind, f.id, f.name).then((m) => { if (m) say(m); load(true); }, () => say('DID NOT WORK'));
+    working(it.act === 'download' ? 'DOWNLOAD...' : it.act === 'csv' || it.act === 'port-crate' ? 'WRITING CSV...' : it.act === 'delete' || it.act === 'crate-remove' ? 'ASKING...' : 'PORT: WORKING...', api.listsAction(it.act, f.kind, f.id, f.name))
+      .then(() => load(true));
   }
   // On a Mac the browser raises "contextmenu" as the button goes down (Windows: when it comes up), and a Mac may deliver the
   // button-down after it: so a press right after opening must not close the bar. Same for the button-up that follows.

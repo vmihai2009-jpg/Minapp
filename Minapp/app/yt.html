@@ -12,7 +12,7 @@
 <div id="p"></div>
 <script>
   const q = new URLSearchParams(location.search);
-  const list = q.get('list'), vid = q.get('v'), ids = (q.get('ids') || '').split(',').filter(Boolean);
+  const list = q.get('list'), vid = q.get('v'), ids = (new URLSearchParams(location.hash.slice(1)).get('ids') || '').split(',').filter(Boolean);
   let player = null;
 
   // the playlist (up to thousands of ids) is only sent when it changes, not with every state update

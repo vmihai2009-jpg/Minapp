@@ -1,5 +1,16 @@
 # What's new in Minapp
 
+## 1.9.92
+- Long playlists are read to the end. YouTube account playlists stopped at 200 songs, Spotify lists at 1000 (500 when copying), without saying so. This goes for playing, downloading, copying and the CSV for CrateDigger.
+- If Spotify or YouTube stops answering halfway, Minapp waits and tries again, and then tells you. It no longer makes a CSV with songs missing.
+- A list that could not be loaded now says so, with a row to try again or sign in again, instead of looking like an empty playlist.
+- Some followed Spotify playlists can only be read up to 100 songs: Minapp now tells you, and asks before exporting those.
+- SHUFFLE ON / OFF messages were the wrong way round.
+- Leaving a search before it answered no longer leaves the search folders stuck on "Searching...".
+- Port playlist during a download now answers A DOWNLOAD IS RUNNING. Messages like ADDING... stay until the job is done.
+- ADD on the PLAYLIST tab opens LIBRARY when no playlist is picked yet.
+- A first install no longer opens with the whole What's new history.
+
 ## 1.9.91
 - NEW LOOK EVERY now keeps time with CHANGE ON A BEAT on: the look changes on the first beat after the set time, and at most 1.5 seconds late if no beat comes (it used to wait up to twice the time).
 - Beats are picked up much better in music with a bass line that never stops.
