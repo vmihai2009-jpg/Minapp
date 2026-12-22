@@ -54,7 +54,10 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,Media
 app.setName('Minapp');
 
 // Only one player at a time: a second launch would fight over the helper, the ports and the EQ file.
-if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+if (!app.requestSingleInstanceLock()) {
+  if (global.__minappExt) { try { fs.rmSync(global.__minappExt, { force: true }); } catch {} } // leaving on purpose: the "still starting" mark must not make the next start think this update is broken
+  app.quit(); process.exit(0);
+}
 
 let tray = null;
 let win, ytWin = null, ytmWin = null, localWin = null, zoom = 1, lastSize = { w: 275, h: 116 };
@@ -947,8 +950,13 @@ function disconnectSpotifyQueue() {
 // Spotify's Web API lists playlists but not the folders you may have made in the desktop app, so the picker groups
 // them as "Liked Songs", "My playlists" and "Saved from others".
 let spotLists = null; // { at, data }
+// a Spotify pass lasts an hour, and a long copy takes longer: every call uses the current one, renewed when it ran out
+const spotFresh = async (tok) => (await spotAccessToken().catch((e) => { if (e.auth) throw e; return null; })) || tok;
 async function spotApi(path, tok) {
-  const r = await fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + tok } });
+  const get = (t) => fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + t } });
+  tok = await spotFresh(tok);
+  let r = await get(tok);
+  if (r.status === 401) { spotAccess = null; const t = await spotFresh(''); if (t && t !== tok) r = await get(t); }
   const fail = (m, more) => Object.assign(new Error(m), { status: r.status, ...more });
   if (r.status === 429) throw fail('Spotify is busy, try again in a moment', { retryAfter: Number(r.headers.get('retry-after')) || 2 });
   if (r.status === 401 || r.status === 403) throw fail('HTTP ' + r.status, { auth: true });
@@ -1069,6 +1077,7 @@ ipcMain.handle('spotlists:get', (_e, force) => getSpotifyPlaylists(!!force));
 // ---------- copy a playlist between Spotify and YouTube ----------
 let copying = false, copyStop = false;
 async function spotSend(method, p, tok, body) {
+  tok = await spotFresh(tok);
   const r = await fetch('https://api.spotify.com/v1' + p, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 401 || r.status === 403) { const e = new Error('Spotify did not allow it (HTTP ' + r.status + ')'); e.auth = true; throw e; }
   if (!r.ok) throw new Error('Spotify answered HTTP ' + r.status);
@@ -1112,6 +1121,10 @@ async function copyToYouTube(id, name, from) {
   try {
     copyNote(0, 0, 'Reading ' + name + '...');
     const tracks = from === 'soundcloud' ? (await scTracksCached(id)).map((t) => ({ title: t.title, artist: t.artist, ms: t.ms || 0 })) : await spotPlaylistTracks(id, tok);
+    if (tracks.length > 190 && ytApi.canWrite()) { // each song saved on the account costs 50 of the 10,000 "units" Google gives per day
+      const r = await dialog.showMessageBox(win, { message: `"${name}" has ${tracks.length} songs`, detail: 'Google lets Minapp save about 190 songs a day to a YouTube account, so the playlist on your account will stop there. The copy inside Minapp gets every song that is found, and plays the same.', buttons: ['Copy', 'Cancel'], defaultId: 0, cancelId: 1 });
+      if (r.response !== 0) return;
+    }
     const ids = [];
     for (let i = 0; i < tracks.length && !copyStop; i++) {
       const t = tracks[i], nm = (t.artist ? t.artist + ' - ' : '') + t.title;
@@ -1127,8 +1140,8 @@ async function copyToYouTube(id, name, from) {
     let extra = 'It is under YOUTUBE in the playlist panel.';
     if (ytApi.canWrite() && !copyStop) {
       copyNote(0, ids.length, 'Saving to your YouTube account...');
-      const r = await ytApi.makePlaylist(name, ids, (i, n) => copyNote(i, n, 'Saving to your YouTube account'));
-      extra = r.quota ? `YouTube's daily limit was reached after ${r.added} songs; the playlist on your account has those, the one in Minapp has all of them.` : 'It is also on your YouTube account, as a private playlist.';
+      const r = await ytApi.makePlaylist(name, ids, (i, n) => copyNote(i, n, 'Saving to your YouTube account')).catch((e) => ({ added: 0, lost: ids.length, quota: /quota/i.test(e.message), stopped: e.message }));
+      extra = r.quota ? `YouTube's daily limit was reached after ${r.added} songs; the playlist on your account has those, the one in Minapp has all of them.` : r.lost ? `The private playlist on your YouTube account got ${r.added} of ${ids.length} songs${r.stopped ? ' (YouTube stopped answering: ' + r.stopped + ')' : ''}; the one in Minapp has all of them.` : 'It is also on your YouTube account, as a private playlist.';
       if (r.quota) failed.push(...ids.slice(r.added).map((v) => ({ name: 'YouTube video ' + v, reason: 'Not saved to your YouTube account: daily limit reached (it is in the Minapp copy)' })));
     } else if (ytApi.signedIn()) extra += ' To also save copies on your YouTube account, sign out and in again once (YouTube account menu) so Minapp may create playlists there.';
     const r = await reportDialog({ message: `Made "${name}" on YouTube with ${ids.length} of ${tracks.length} songs`, detail: extra, failed, uncertain, logName: 'copy-to-youtube-' + name, what: 'found', buttons: ['Play it', 'OK'] });
@@ -1770,6 +1783,8 @@ async function exportCurrentToCrate() {
   if (crateInstalled()) return sendOneToCrate(spec);
   return csvWords(await exportCsv(spec.kind, spec.id, spec.name));
 }
+// what Windows starts at login: the player engine with Minapp's folder (in quotes: the path can hold spaces). Asking whether it is on needs the same words as switching it on
+const startItem = () => ({ path: process.execPath, args: [`"${app.getAppPath()}"`] });
 // ---------- taking back what was sent to CrateDigger ----------
 // Minapp only hands CrateDigger CSV files in its inbox folder. A file still sitting there has not been imported yet and can be removed.
 // Once CrateDigger has imported it (it opens and reads the inbox), the songs live inside CrateDigger and only CrateDigger can remove them.
@@ -3274,8 +3289,8 @@ function menuItems() {
       { label: 'Global hotkeys (Ctrl+Alt+←/→/↓/↑, L = like, I = lyrics)', type: 'checkbox', checked: cfgOn('hotkeys', true), click: () => { toggleCfg('hotkeys', true)(); registerHotkeys(); } },
       { label: 'Snap to screen edges', type: 'checkbox', checked: cfgOn('snap', true), click: toggleCfg('snap', true) },
       { label: 'Song-change notifications', type: 'checkbox', checked: cfgOn('toasts', false), click: toggleCfg('toasts', false) },
-      ...(isWin ? [{ label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ path: process.execPath }).openAtLogin,
-        click: (mi) => { try { app.setLoginItemSettings({ openAtLogin: mi.checked, path: process.execPath, args: [app.getAppPath()] }); } catch (e) { log('login item failed: ' + e.message); } buildMenu(); } }] : []),
+      ...(isWin ? [{ label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings(startItem()).openAtLogin,
+        click: () => { try { const it = startItem(); app.setLoginItemSettings({ ...it, openAtLogin: !app.getLoginItemSettings(it).openAtLogin }); } catch (e) { log('login item failed: ' + e.message); } buildMenu(); } }] : []),
       { type: 'separator' },
       { label: 'Go back to an earlier version', submenu: (() => {
         const vs = updater.savedVersions(versionsDir()).filter((v) => v !== appVersion());

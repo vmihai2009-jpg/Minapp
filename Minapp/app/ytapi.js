@@ -102,14 +102,14 @@ function create({ shell, dialog, readCfg, writeCfg, askText, getWin, log, onChan
   const canWrite = () => signedIn() && /auth\/youtube( |$)/.test(readCfg().ytScope || '');
   async function makePlaylist(title, ids, onProgress) {
     const p = await api('playlists', { part: 'snippet,status' }, { snippet: { title, description: 'Made by Minapp' }, status: { privacyStatus: 'private' } });
-    let added = 0;
+    let added = 0, lost = 0, run = 0;
     for (const id of ids) {
-      try { await api('playlistItems', { part: 'snippet' }, { snippet: { playlistId: p.id, resourceId: { kind: 'youtube#video', videoId: id } } }); added++; }
-      catch (e) { if (/quota/i.test(e.message)) return { id: p.id, added, quota: true }; log('[youtube] add failed: ' + e.message); }
+      try { await api('playlistItems', { part: 'snippet' }, { snippet: { playlistId: p.id, resourceId: { kind: 'youtube#video', videoId: id } } }); added++; run = 0; }
+      catch (e) { if (/quota/i.test(e.message)) return { id: p.id, added, lost, quota: true }; lost++; log('[youtube] add failed: ' + e.message); if (e.auth || ++run >= 8) return { id: p.id, added, lost: ids.length - added, stopped: e.message }; } // eight in a row: something is wrong, not the songs
       onProgress(added, ids.length);
     }
     refreshPlaylists();
-    return { id: p.id, added };
+    return { id: p.id, added, lost };
   }
   // the ADD button: one video into one of the account's playlists
   async function addTo(playlistId, videoId) {

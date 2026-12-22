@@ -9,6 +9,11 @@
 - Leaving a search before it answered no longer leaves the search folders stuck on "Searching...".
 - Port playlist during a download now answers A DOWNLOAD IS RUNNING. Messages like ADDING... stay until the job is done.
 - ADD on the PLAYLIST tab opens LIBRARY when no playlist is picked yet.
+- Copying a long list to YouTube tells you beforehand about Google's daily limit (about 190 songs on your account), and the report gives the real number that was saved. Copies that take more than an hour no longer lose their Spotify sign-in.
+- Long SoundCloud mixes (over 10 minutes) keep their title and clock to the end.
+- YouTube lists of more than about 1,170 videos play; they used to open an empty player.
+- Mac: opening Minapp a second time while it runs can no longer undo the last update.
+- Windows: MENU > Settings > Start with Windows shows its tick and can be switched off again.
 - A first install no longer opens with the whole What's new history.
 
 ## 1.9.91

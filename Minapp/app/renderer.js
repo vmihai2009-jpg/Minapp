@@ -659,7 +659,7 @@
   }, true);
 
   // ----- Spotify -> skin (poll) -----
-  let rebuilds = 0, rowAt = 0, rowLen = -1, pendingFix = null, curId = null, busy = false, lastQSig = '', lastBuild = 0;
+  let rebuilds = 0, rowSecs = 0, rowGuess = false, rowAt = 0, rowLen = -1, pendingFix = null, curId = null, busy = false, lastQSig = '', lastBuild = 0;
   const queueUrl = silentWav(5); // placeholder audio for the upcoming items (never actually heard)
   let vizBuf = new Uint8Array(0), lastStatus = 'closed';
   async function tick() {
@@ -707,7 +707,8 @@
         return;
       }
       // some sources report no length (or 0): use a placeholder so the placeholder track can still be built
-      if (!Number.isFinite(s.duration) || s.duration <= 0) s.duration = 600;
+      const guess = !Number.isFinite(s.duration) || s.duration <= 0;
+      if (guess) s.duration = s.position > 570 ? Math.ceil((s.position + 30) / 600) * 600 : 600; // still unknown in a long mix: the stand-in grows with it
       const q = Array.isArray(s.queue) ? s.queue.slice(0, 30) : [];
       lastQueue = q;
       const hist = Array.isArray(s.history) ? s.history.slice(-30) : [];
@@ -717,9 +718,12 @@
       // the song's name counts too: some sources keep the same id (or give none) from one song to the next
       const songKey = `${s.id}|${s.artist}|${s.title}`;
       const changed = songKey !== curId;
-      if (changed || (qSig !== lastQSig && Date.now() - lastBuild > 4000)) {
+      // the length came in late (or the song outgrew the guess): make the stand-in track again, or it would run out in the middle of the song
+      const relen = !changed && rowGuess && Math.abs(s.duration - rowSecs) > 1;
+      if (changed || relen || (qSig !== lastQSig && Date.now() - lastBuild > 4000)) {
         curId = songKey; lastQSig = qSig; lastBuild = Date.now(); rowAt = hist.length; rowLen = hist.length + 1 + q.length;
-        if (changed) {
+        if (changed || relen) {
+          rowSecs = s.duration; rowGuess = guess;
           if (silentUrl) URL.revokeObjectURL(silentUrl);
           silentUrl = silentWav(Math.max(1, Math.ceil(s.duration)));
         }
