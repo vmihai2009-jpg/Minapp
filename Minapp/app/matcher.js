@@ -32,7 +32,7 @@ function artistFit(want, cand, candTitle) {
   if (w.some((x) => c.includes(x))) return 1;
   const cw = norm(cand), tt = norm(candTitle);
   if (w.some((x) => x.length > 2 && (cw.includes(x) || x.includes(cw) && cw.length > 3))) return 0.85;
-  if (w.some((x) => x.length > 2 && tt.includes(x))) return 0.8; // "Artist - Song" uploaded by a channel with another name
+  if (w.some((x) => x.length > 2 && tt !== x && tt.includes(x))) return 0.8; // "Artist - Song" uploaded by a channel with another name
   return 0;
 }
 // 0..1 for the two lengths (milliseconds); null when one is unknown
@@ -110,4 +110,23 @@ function fromVideo(title, channel) {
   if (same(b, ch) && !same(a, ch)) [a, b] = [b, a]; // "Song - Artist" on the artist's own channel
   return { artist: a.trim(), title: b.replace(/^["“]([^"“”]+)["”]/, '$1').trim() };
 }
-module.exports = { fromVideo, score, pick, queries, norm, coreTitle, lengthToMs };
+// How a video can be looked up in a music service, best guess first: [{ want: { artist, title, ms }, lines: [search words] }]
+const noFeat = (s) => String(s || '').replace(/\s*[([{]\s*(feat\.?|ft\.?|featuring)\s[^)\]}]*[)\]}]/ig, '').replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/i, '').trim();
+function videoGuesses(v) {
+  const g = v.artist ? { artist: v.artist, title: v.title } : fromVideo(v.title, v.channel), ms = v.ms || 0;
+  const one = (artist, title) => {
+    artist = noFeat(artist); title = noFeat(title) || title;
+    const first = artist.split(/\s*(?:,|;|&| x )\s*/i)[0].trim(), plain = title.replace(/\s*[([{][^)\]}]*[)\]}]/g, '').trim() || title;
+    return { want: { artist, title, ms }, lines: [...new Set([artist ? `track:${title} artist:${first || artist}` : title, `${artist} ${title}`.trim(), `${first} ${plain}`.trim()])] };
+  };
+  const out = [one(g.artist, g.title)];
+  if (!v.artist && g.artist && / [-–—] /.test(v.title) && !/ [-–—] /.test(g.title)) out.push(one(g.title, g.artist)); // "Song - Artist", as on lyrics channels
+  return out;
+}
+// A title without a dash on somebody else's channel ("shakira hips dont lie lyrics"): does it hold the words of the artist and the song?
+function sameWords(v, c) {
+  const words = (s) => toks(noFeat(s).replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/['’]/g, '')).filter((x) => !/^(official|music|video|audio|lyrics?|hd|hq|4k)$/.test(x));
+  const d = durationFit(v.ms, c.ms), first = String(c.artist || '').split(', ')[0];
+  return d !== 0 && dice(words(v.title), words(first + ' ' + c.title)) >= 0.8;
+}
+module.exports = { fromVideo, videoGuesses, sameWords, score, pick, queries, norm, coreTitle, lengthToMs };

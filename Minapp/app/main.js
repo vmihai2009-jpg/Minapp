@@ -1173,6 +1173,33 @@ async function copyToYouTube(id, name, from) {
     dialog.showMessageBox(win, { type: 'error', message: 'Could not copy the playlist', detail: String((e && e.message) || e) });
   } finally { await copyBar(false); }
 }
+// The closest Spotify track for a song or a video { title, artist or channel, ms }: { best (as matcher.pick gives it, or null), searched (false = Spotify never answered) }
+async function searchSpotify(v, tok) {
+  let best = null, searched = false;
+  const seen = [];
+  const ask = async (q) => {
+    let j = null;
+    for (let a = 0; a < 2 && !j; a++) j = await spotApi('/search?type=track&limit=10&q=' + encodeURIComponent(q), tok).catch((e) => { if (e.auth) throw e; return null; });
+    if (!j) return [];
+    searched = true;
+    const got = ((j.tracks && j.tracks.items) || []).filter(Boolean).map((x) => ({ artist: (x.artists || []).map((a) => a.name).join(', '), title: x.name, ms: x.duration_ms || 0, uri: x.uri }));
+    seen.push(...got);
+    return got;
+  };
+  for (const g of matcher.videoGuesses(v)) {
+    for (const q of g.lines) {
+      const r = matcher.pick(g.want, await ask(q));
+      if (r.best && (!best || r.score > best.score)) best = r;
+      if (r.level === 'sure') return { best, searched };
+    }
+    if (best && best.level !== 'none') break; // the other way round is only for titles that gave nothing
+  }
+  if ((!best || best.level === 'none') && !v.artist) {
+    const hit = seen.find((c) => matcher.sameWords(v, c));
+    if (hit) best = { best: hit, score: 0.6, level: 'maybe', why: ['found by the words in the title'] };
+  }
+  return { best, searched };
+}
 // the songs of a YouTube-side list: [{ id, title, channel }]
 async function ytVids(kind, id) {
   const cfg = readCfg();
@@ -1193,24 +1220,13 @@ async function copyToSpotify(kind, id, name) {
   const failed = [], uncertain = [];
   try {
     copyNote(0, 0, 'Reading ' + name + '...');
-    const vids = kind === 'soundcloud' ? (await scTracksCached(id)).map((t) => ({ title: t.title, channel: t.artist })) : await ytVids(kind, id);
+    const vids = kind === 'soundcloud' ? (await scTracksCached(id)).map((t) => ({ title: t.title, channel: t.artist, ms: t.ms || 0 })) : await ytVids(kind, id);
     const tok = await spotAccessToken();
     const uris = [];
     for (let i = 0; i < vids.length && !copyStop; i++) {
-      const c = clean(vids[i].channel, vids[i].title);
+      const c = matcher.videoGuesses(vids[i])[0].want;
       copyNote(i + 1, vids.length, 'Finding on Spotify: ' + c.title);
-      const want = { artist: c.artist, title: c.title, ms: vids[i].ms || 0 };
-      const lines = [c.artist ? `track:${c.title} artist:${c.first || c.artist}` : c.title, `${c.artist} ${c.title}`.trim(), c.title];
-      let best = null, searched = false;
-      for (const q of [...new Set(lines)]) {
-        let j = null;
-        for (let a = 0; a < 2 && !j; a++) j = await spotApi('/search?type=track&limit=6&q=' + encodeURIComponent(q), tok).catch((e) => { if (e.auth) throw e; return null; });
-        if (!j) continue;
-        searched = true;
-        const r = matcher.pick(want, ((j.tracks && j.tracks.items) || []).map((x) => ({ artist: (x.artists || []).map((a) => a.name).join(', '), title: x.name, ms: x.duration_ms || 0, uri: x.uri })));
-        if (r.best && (!best || r.score > best.score)) best = r;
-        if (r.level === 'sure') break;
-      }
+      const { best, searched } = await searchSpotify(vids[i], tok);
       const nm = (c.artist ? c.artist + ' - ' : '') + c.title;
       if (best && best.level !== 'none') {
         if (!uris.includes(best.best.uri)) uris.push(best.best.uri);
@@ -1489,7 +1505,7 @@ async function copyToSoundCloud(kind, id, name) {
       const tok = readCfg().spotRefresh ? await spotAccessToken() : null;
       if (!tok) return dialog.showMessageBox(win, { message: 'Connect Spotify first', detail: 'Open the SPOTIFY folder in the playlist panel and click Connect.' });
       tracks = await spotPlaylistTracks(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), tok);
-    } else tracks = (await ytVids(kind, id)).map((v) => { const c = clean(v.channel, v.title); return { title: c.title, artist: c.artist || '', ms: v.ms || 0 }; });
+    } else tracks = (await ytVids(kind, id)).map((v) => { return matcher.videoGuesses(v)[0].want; });
     const ids = [];
     for (let i = 0; i < tracks.length && !copyStop; i++) {
       const t = tracks[i], nm = (t.artist ? t.artist + ' - ' : '') + t.title;
@@ -1879,21 +1895,12 @@ async function sendEverythingToCrate() {
 function songParts(s) {
   let title = String(s.title || ''), artist = String(s.artist || '');
   if (!title) { const t = String(s.t || '').replace(/^\d+\.\s+/, ''); const m = /^(.*) - ([^-]+)$/.exec(t); title = m ? m[1] : t; if (!artist && m) artist = m[2]; }
-  return { title: title.trim(), artist: artist.trim(), ms: Number(s.ms) || 0 };
+  const v = s.video || {};
+  return { title: title.trim(), artist: artist.trim(), channel: String(v.channel || ''), ms: Number(s.ms || v.ms) || 0 };
 }
 const songYtId = (s) => (/^[\w-]{11}$/.test(String(s.id || '')) && (s.kind === 'youtube' || s.kind === 'ytmusic' || !trackIdOf(s.id)) ? String(s.id) : '');
-async function findOnSpotify(w, tok) { // { uri, level, got } of the closest Spotify track, or uri ''
-  const c = clean(w.artist, w.title), want = { artist: c.artist, title: c.title, ms: w.ms || 0 };
-  const lines = [...new Set([c.artist ? `track:${c.title} artist:${c.first || c.artist}` : c.title, `${c.artist} ${c.title}`.trim(), c.title])];
-  let best = null;
-  for (const q of lines) {
-    let j = null;
-    for (let a = 0; a < 2 && !j; a++) j = await spotApi('/search?type=track&limit=6&q=' + encodeURIComponent(q), tok).catch((e) => { if (e.auth) throw e; return null; });
-    if (!j) continue;
-    const r = matcher.pick(want, ((j.tracks && j.tracks.items) || []).map((x) => ({ artist: (x.artists || []).map((a) => a.name).join(', '), title: x.name, ms: x.duration_ms || 0, uri: x.uri })));
-    if (r.best && (!best || r.score > best.score)) best = r;
-    if (r.level === 'sure') break;
-  }
+async function findOnSpotify(w, tok) { // { uri, level } of the closest Spotify track, or uri ''
+  const { best } = await searchSpotify(w, tok);
   return best && best.level !== 'none' ? { uri: best.best.uri, level: best.level } : { uri: '', level: 'none' };
 }
 ipcMain.handle('song:action', async (_e, action, song, target) => {
@@ -2456,7 +2463,7 @@ ipcMain.on('ytm:state', (_e, s) => { ytmState = s || { status: 'closed' }; });
 
 // ---------- Local playlists + YouTube download (personal use) ----------
 const library = require('./library').create({ dir: path.join(app.getPath('userData'), 'library'), binDir: path.join(app.getPath('userData'), 'bin'), log });
-const { songInfo, albumInfo, clean } = require('./songinfo');
+const { songInfo, albumInfo } = require('./songinfo');
 const matcher = require('./matcher');
 
 async function playLocal(name, start = 0) {

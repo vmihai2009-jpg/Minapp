@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.95
+- Copying a YouTube playlist to Spotify finds many more songs. With "ft." in the video's title Minapp lost the song's name and searched for the artist only ("Shakira - Shakira"). The same goes for adding one song to Spotify, copying to SoundCloud, and lyrics.
+- Extended mixes, remixes and live versions are looked up as that version. Titles written as "Song - Artist" or without a dash are tried too, and a song by somebody else that is merely called like the artist is no longer used.
+
 ## 1.9.94
 - YouTube playlists arrive in CrateDigger again. Minapp sent the songs without an artist, and CrateDigger skips those. The artist now comes from the video's title ("Artist - Song"), or else from its channel. This also goes for the CSV file and for sending one song.
 
