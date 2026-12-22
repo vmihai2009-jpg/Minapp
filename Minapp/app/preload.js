@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('bridge', {
   state: () => ipcRenderer.invoke('spotify:state'),
+  milkNoGl: () => ipcRenderer.send('milk:nogl'),
   cmd: (c, a) => ipcRenderer.invoke('spotify:cmd', c, a),
   size: (w, h, off) => ipcRenderer.send('win:size', w, h, off),
   artGet: (url) => ipcRenderer.invoke('art:get', url),

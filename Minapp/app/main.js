@@ -148,8 +148,9 @@ else
   return "closed"
 end if`;
 
-async function macState() {
+async function macState() { // null = no answer (which is not the same as Spotify being closed)
   const out = await osa(STATE_SCRIPT);
+  if (out === null) return null;
   if (!out || out === 'closed' || out === 'stopped') return { status: out || 'closed' };
   const [status, title, artist, dur, pos, vol, id, shuf, rep, art, album] = out.split('|||');
   const num = (x) => parseFloat(String(x).replace(',', '.')) || 0;
@@ -190,7 +191,7 @@ function psStart() {
   psReady = new Promise((r) => { resolveReady = r; });
   const proc = spawn('powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'smtc.ps1')],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, MINAPP_STOP: psStopFile } });
   psProc = proc;
   psBuf = '';
   proc.stdout.setEncoding('utf8');
@@ -253,11 +254,29 @@ async function psCall(line, timeoutMs = 8000) {
     try { proc.stdin.write(`${id} ${line}\n`); } catch { clearTimeout(t); psPending.delete(id); res(''); }
   });
 }
-app.on('before-quit', () => { try { psProc && psProc.kill(); } catch {} });
+// While it jumps over songs the helper keeps Spotify silent and gives the volume back at the end. Stopping it halfway left
+// Spotify muted: ask it to end the jump first (it looks for this file between songs), and wait for its answer
+const psStopFile = path.join(os.tmpdir(), 'minapp-stop-' + process.pid);
+let psSkip = null, quitReady = false;
+async function endJump() {
+  if (!psSkip) return;
+  try { fs.writeFileSync(psStopFile, ''); } catch {}
+  await Promise.race([psSkip, new Promise((r) => setTimeout(r, 12000))]);
+  try { fs.rmSync(psStopFile, { force: true }); } catch {}
+}
+app.on('before-quit', (e) => {
+  if (psSkip && !quitReady) {
+    e.preventDefault();
+    try { if (win && !win.isDestroyed()) win.hide(); } catch {}
+    endJump().then(() => { quitReady = true; app.quit(); });
+    return;
+  }
+  try { psProc && psProc.kill(); } catch {}
+});
 
 async function winState() {
   const raw = await psCall('state');
-  try { return JSON.parse(raw); } catch { return { status: 'closed' }; }
+  try { return JSON.parse(raw); } catch { return null; } // no answer
 }
 async function winCmd(cmd, arg) {
   // Spotify's own volume, through the Windows per-app volume (Core Audio). Quietly ignored if unavailable.
@@ -321,7 +340,8 @@ async function doCmd(cmd, arg) {
       let done = Math.abs(n);
       if (isWin && !process.env.SKIN_FAKE) {
         // the helper skips one song at a time and waits for each to register; it reports how many really happened
-        const raw = await psCall('skip ' + n, 45000);
+        psSkip = psCall('skip ' + n, 45000);
+        const raw = await psSkip.finally(() => { psSkip = null; });
         try { done = Number(JSON.parse(raw).skipped); } catch { done = 0; }
         if (!Number.isFinite(done)) done = 0;
         if (done < Math.abs(n)) log(`jump: only ${done} of ${Math.abs(n)} skips registered`);
@@ -2308,8 +2328,12 @@ async function openYouTube(target) {
     });
     ytWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     ytWin.on('closed', () => { ytWin = null; ytState = { status: 'closed' }; if (source === 'youtube') applyAudio(); });
-    const [x, y] = win.getPosition();
-    ytWin.setPosition(x, y + Math.round(lastSize.h * zoom) + 12);
+    ytWin.setMenuBarVisibility(false);
+    // under the player; where that does not fit on the screen, beside it
+    const b = win.getBounds(), d = screen.getDisplayMatching(b).workArea, yb = ytWin.getBounds(), G = 12;
+    let x = b.x, y = b.y + b.height + G;
+    if (y + yb.height > d.y + d.height) { y = b.y; x = b.x + b.width + G + yb.width <= d.x + d.width ? b.x + b.width + G : b.x - G - yb.width; }
+    ytWin.setPosition(Math.max(d.x, Math.min(x, d.x + d.width - yb.width)), Math.max(d.y, Math.min(y, d.y + d.height - yb.height)));
   }
   ytWin.webContents.once('did-finish-load', () => { if (eqOn || vizOn) setTimeout(applyAudio, 1500); });
   ytWin.loadURL(url);
@@ -2317,9 +2341,11 @@ async function openYouTube(target) {
 }
 
 // Small window with a text box, prefilled from the clipboard when it holds a YouTube link.
+let askWin = null; // one question at a time: asking again brings the open one to the front
 function askText({ title, label, placeholder = '', value = '', button = 'OK' }) {
+  if (askWin && !askWin.isDestroyed()) { askWin.show(); askWin.focus(); return Promise.resolve(null); }
   return new Promise((resolve) => {
-    const pw = new BrowserWindow({
+    const pw = askWin = new BrowserWindow({
       width: 480, height: 160, resizable: false, minimizable: false, maximizable: false,
       title, alwaysOnTop: true, autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, 'prompt-preload.js'), contextIsolation: true },
@@ -2332,6 +2358,7 @@ function askText({ title, label, placeholder = '', value = '', button = 'OK' }) 
       done = true;
       ipcMain.removeListener('prompt:submit', onSubmit);
       ipcMain.removeListener('prompt:cancel', onCancel);
+      if (askWin === pw) askWin = null;
       if (!pw.isDestroyed()) pw.close();
       resolve(val);
     };
@@ -2440,7 +2467,7 @@ async function startLocal(tracks, name, start, scList) {
   try { await runCapture(null); } catch {}
   await spotifyCmd('pause');
   if (ytWin) { ytWin.webContents.send('yt:cmd', 'pause'); ytWin.hide(); }
-  if (ytmWin) ytmWin.webContents.send('ytm:cmd', 'pause');
+  if (ytmWin) { ytmWin.webContents.send('ytm:cmd', 'pause'); ytmWin.hide(); }
   localList = tracks; localName = name; if (!scList) writeCfg({ localPlaylist: name });
   source = 'local'; writeCfg({ source });
   localState = { status: 'closed' };
@@ -2506,6 +2533,7 @@ async function checkForUpdate(manual) {
 // Windows: the Spotify/volume helper (PowerShell) keeps skinvol.dll open, which blocks replacing it; stop it first
 // (psCall leaves it stopped while an update runs)
 async function stopHelper() {
+  await endJump();
   if (!psProc) return;
   const p = psProc;
   await new Promise((r) => { p.once('exit', r); try { p.kill(); } catch { r(); } setTimeout(r, 4000); });
@@ -2745,7 +2773,7 @@ async function fillMissingCovers() {
 async function setSource(s) {
   try {
     try { await runCapture(null); } catch {}
-    if (s !== 'ytmusic' && ytmWin) ytmWin.webContents.send('ytm:cmd', 'pause');
+    if (s !== 'ytmusic' && ytmWin) { ytmWin.webContents.send('ytm:cmd', 'pause'); ytmWin.hide(); }
     if (s === 'ytmusic') {
       if (localWin) localWin.webContents.send('local:cmd', 'pause');
       if (ytWin) { ytWin.webContents.send('yt:cmd', 'pause'); ytWin.hide(); }
@@ -2782,6 +2810,7 @@ ipcMain.on('yt:state', (_e, s) => { const pl = ytState.playlist; ytState = s || 
 ipcMain.on('local:log', (_e, msg) => log('[local] ' + String(msg).slice(0, 300)));
 ipcMain.on('local:state', (_e, s) => { localState = s || { status: 'closed' }; });
 
+let spotLast = null; // the last answer Spotify gave: { at, st }
 // the renderer talks to whichever source is active
 ipcMain.handle('spotify:state', async () => {
   if (source === 'local') {
@@ -2821,7 +2850,14 @@ ipcMain.handle('spotify:state', async () => {
     onNowPlaying(st);
     return st;
   }
-  const st = (await spotifyState()) || { status: 'closed' };
+  let st = await spotifyState();
+  if (!st) { // no answer in time: Spotify is slow or busy skipping, not closed. Keep showing the last known state for a while
+    if (spotLast && (jumping || Date.now() - spotLast.at < 30000)) {
+      const s = spotLast.st, on = s.status === 'playing';
+      return { ...s, position: Math.min((s.position || 0) + (on ? (Date.now() - spotLast.at) / 1000 : 0), Math.max(0, (s.duration || 1e9) - 1)) };
+    }
+    st = { status: 'closed' };
+  }
   if (st.id && st.id !== spotLastId) {
     if (st.title) trackHistory(st); // updates the history and our view of the queue at once; the API re-confirms it shortly
     spotLastId = st.id;
@@ -2844,29 +2880,51 @@ ipcMain.handle('spotify:state', async () => {
     st.queue = [{ id: 'hint', hint: true, title: !cfg.spotRefresh ? 'Queue off: menu > Connect Spotify queue' : (spotifyQueue.err ? 'Queue unavailable (' + spotifyQueue.err + ')' : 'Queue is empty'), artist: '', duration: 0 }];
   }
   onNowPlaying(st);
+  spotLast = { at: Date.now(), st };
   return st;
 });
 ipcMain.handle('spotify:cmd', (_e, cmd, arg) => doCmd(cmd, arg));
 
 // ---------- window + skins ----------
+const winSize = (px) => Math.ceil(px * zoom - 0.01); // rounded up: rounding down cut off the last column of pixels at sizes like 0.75x
+// When the window grew past the edge of the screen (a panel opened, a bigger size), move it back in. Only for growth: a
+// window put half off the screen by hand stays there. The top left corner wins when it is larger than the screen.
+function keepOnScreen(old) {
+  if (dragTimer || rescaleTimer || !win || win.isDestroyed()) return;
+  const b = win.getBounds(), d = screen.getDisplayMatching(old).workArea;
+  let { x, y } = b;
+  if (b.x + b.width > d.x + d.width && b.x + b.width > old.x + old.width) x = d.x + d.width - b.width;
+  if (b.y + b.height > d.y + d.height && b.height > old.height) y = d.y + d.height - b.height;
+  if (x < d.x && b.width > old.width) x = d.x;
+  if (y < d.y && b.height > old.height) y = d.y;
+  if (x !== b.x || y !== b.y) win.setBounds({ x, y, width: b.width, height: b.height });
+}
 function applySize() {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return;
+  const old = win.getBounds();
   sizedZoom = zoom;
   win.webContents.setZoomFactor(zoom);
-  win.setContentSize(Math.round(lastSize.w * zoom), Math.round(lastSize.h * zoom));
+  win.setContentSize(winSize(lastSize.w), winSize(lastSize.h));
+  keepOnScreen(old);
 }
 // off = width of the album tab on the player's left: the window grows leftwards so the player itself stays where it is
-let artOff = 0;
+let artOff = 0, posOld = false;
 ipcMain.on('win:size', (_e, w, h, off = 0) => {
+  const before = win && !win.isDestroyed() ? win.getBounds() : null;
+  if (!before) return;
   const same = lastSize.w === w && lastSize.h === h && sizedZoom === zoom;
   lastSize = { w, h };
   off = Math.max(0, Math.min(200, Math.round(Number(off) || 0)));
+  // a position saved by 1.9.92 or older already includes the open panel: the panel opening at the start must not move it again
+  if (posOld && off && !artOff) { artOff = off; posOld = false; }
   if (win && !win.isDestroyed() && off !== artOff) {
     const b = win.getBounds();
     win.setBounds({ x: b.x - Math.round((off - artOff) * zoom), y: b.y, width: b.width, height: b.height });
     artOff = off;
   }
-  if (!same) applySize(); // nothing changed: leave the window alone (re-applying it made it shiver on a busy Mac)
+  if (!same) applySize();
+  // (nothing changed: the window is left alone; re-applying it made it shiver on a busy Mac)
+  keepOnScreen(before);
 });
 let sizedZoom = null;
 // Click-through: the window is one see-through box around the player, playlist, panels... so the gaps between them used to
@@ -2933,7 +2991,8 @@ function snapPos(x, y, w, h) {
   if (Math.abs(y - d.y) < T) y = d.y; else if (Math.abs(y + h - (d.y + d.height)) < T) y = d.y + d.height - h;
   return [x, y];
 }
-function savePos() { try { if (win && !win.isDestroyed()) { const [x, y] = win.getPosition(); writeCfg({ pos: { x, y } }); } } catch {} }
+// what is remembered is where the player itself is, not the window's corner: the album panel opens to the left of it
+function savePos() { try { if (win && !win.isDestroyed()) { const [x, y] = win.getPosition(); writeCfg({ pos: { x: x + Math.round(artOff * zoom), y, player: true } }); } } catch {} }
 function stopDrags() {
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); }
   if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); }
@@ -2941,7 +3000,7 @@ function stopDrags() {
 ipcMain.on('win:dragstart', () => {
   if (!win || Date.now() - menuAt < 700) return;
   if (dragTimer) { clearInterval(dragTimer); dragTimer = null; } // a leftover drag is dropped, never doubled
-  const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds();
+  const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), art0 = artOff;
   const t0 = Date.now();
   let lastC = c0, moved = t0;
   dragTimer = setInterval(() => {
@@ -2951,8 +3010,10 @@ ipcMain.on('win:dragstart', () => {
     // The window moves with the cursor, so the page never sees the mouse move and cannot notice a lost button-release.
     // Backstop: a cursor that stays put for 4 s ends the drag (a real drag is grabbed again with one click).
     if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); } else if (Date.now() - moved > 4000) { stopDrags(); return; }
-    const [x, y] = snapPos(b0.x + c.x - c0.x, b0.y + c.y - c0.y, b0.width, b0.height);
-    win.setBounds({ x, y, width: b0.width, height: b0.height });
+    // the size is the one the page last asked for, so a panel or window that opens during the drag gets its room
+    const w = winSize(lastSize.w), h = winSize(lastSize.h);
+    const [x, y] = snapPos(b0.x + c.x - c0.x - Math.round((artOff - art0) * zoom), b0.y + c.y - c0.y, w, h);
+    win.setBounds({ x, y, width: w, height: h });
   }, 16);
 });
 // drag a window edge to rescale the whole app in proportion (the opposite edge stays where it is)
@@ -2969,7 +3030,7 @@ ipcMain.on('win:rescale-start', (_e, edge) => {
     if (z === zoom) return;
     zoom = z; writeCfg({ zoom, zoomSet: 2 });
     sizedZoom = zoom; win.webContents.setZoomFactor(zoom);
-    const w = Math.round(lastSize.w * zoom), h = Math.round(lastSize.h * zoom);
+    const w = winSize(lastSize.w), h = winSize(lastSize.h);
     // keep the corner opposite to the dragged edge in place
     const x = edge === 'left' ? b0.x + b0.width - w : b0.x, y = edge === 'top' ? b0.y + b0.height - h : b0.y;
     win.setBounds({ x, y, width: w, height: h });
@@ -3019,6 +3080,7 @@ ipcMain.handle('info:mention', async (_e, name, artist) => {
   return false; // local files: not searched
 });
 ipcMain.on('album:state', (_e, st) => { if (st && typeof st === 'object') { albumUi = { look: String(st.look || 'case'), spin: !!st.spin, open: !!st.open, filter: String(st.filter || 'dots32'), big: !!st.big }; buildMenu(); } });
+ipcMain.on('milk:nogl', () => dialog.showMessageBox(win, { type: 'warning', message: 'Milkdrop cannot run on this computer right now', detail: 'It needs the graphics card (WebGL 2), which is switched off or blocked. This is usual over Remote Desktop; otherwise updating the graphics driver often helps. Everything else in Minapp works as usual.' }));
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.handle('app:version', () => appVersion());
 // the bulb in the player's corner
@@ -3144,7 +3206,7 @@ function sleepFire() {
 function setSleep(min) {
   clearTimeout(sleepTimer); clearInterval(sleepTick); sleepTimer = sleepTick = null; sleepAt = 0; sleepSong = false; sleepMin = 0;
   if (min === 'song') sleepSong = true;
-  else if (min > 0) { sleepMin = min; sleepAt = Date.now() + min * 60000; sleepTimer = setTimeout(sleepFire, min * 60000); sleepTick = setInterval(buildMenu, 60000); } // the menu shows the minutes left
+  else if (min > 0) { sleepMin = min; sleepAt = Date.now() + min * 60000; sleepTimer = setTimeout(sleepFire, min * 60000); let n = 0; sleepTick = setInterval(() => { if (sleepAt && Date.now() >= sleepAt) sleepFire(); else if (++n % 4 === 0) buildMenu(); }, 15000); } // checked against the clock, because a timer alone stands still while the computer sleeps; the menu shows the minutes left
   sleepSend(); buildMenu();
 }
 ipcMain.handle('sleep:get', () => ({ at: sleepAt, song: sleepSong }));
@@ -3344,15 +3406,16 @@ ipcMain.on('menu:show', (_e, kind) => {
 function buildMenu() {
   if (!win || win.isDestroyed()) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Minapp', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'Minapp', submenu: [{ role: 'about' }, { type: 'separator' }, ...(isMac ? [{ role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }] : []), { role: 'quit' }] },
     { label: 'Player', submenu: menuItems() },
-    { label: 'Edit', submenu: [{ role: 'copy' }, { role: 'paste' }] },
+    { label: 'Edit', submenu: [...(isMac ? [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }] : []), { role: 'copy' }, { role: 'paste' }, ...(isMac ? [{ role: 'selectAll' }] : [])] },
   ]));
   // Windows: the frameless player has no menu bar, so the same menu lives in the tray icon
   if (isWin) {
     try {
       if (!tray) {
-        tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
+        const ico = path.join(__dirname, 'icon.ico');
+        tray = new Tray(nativeImage.createFromPath(ico).isEmpty() ? nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }) : ico); // holds every size, so it stays sharp on scaled screens
         tray.setToolTip('Minapp');
         tray.on('click', toggleVisible);
       }
@@ -3428,6 +3491,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, autoplayPolicy: 'no-user-gesture-required' },
   });
   restorePos(cfg.pos);
+  if (cfg.pos && !cfg.pos.player) { posOld = true; setTimeout(() => { posOld = false; }, 15000); }
   // dropping a file on the window must never navigate away from the player
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -3464,6 +3528,7 @@ app.whenReady().then(() => {
   for (const ev of ['blur', 'hide', 'minimize']) win.on(ev, stopDrags);
   win.webContents.on('did-start-navigation', () => { stopDrags(); hitRects = null; setIgnore(false); }); win.webContents.on('render-process-gone', stopDrags);
   win.on('hide', savePos);
+  win.on('session-end', () => { savePos(); eqOn = false; writeApo(true); }); // Windows shutting down: 'before-quit' does not come then, and the equalizer would stay on for the whole computer
   app.on('before-quit', savePos);
   // Equalizer comes back on its own only where it is safe: YouTube capture, or the Equalizer APO route.
   // The experimental mute-and-replay capture is always opt-in.

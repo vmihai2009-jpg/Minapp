@@ -31,17 +31,35 @@
   }
   let silentUrl = null;
 
+  // which windows were open and how big the playlist was, kept between starts (and when the skin is reset)
+  let layout = null;
+  try { layout = JSON.parse(localStorage.getItem('minapp.layout') || 'null'); } catch {}
+  const wasOpen = (id) => !!(layout && layout[id]);
+
+  // Webamp answers every resize of the page by pushing its windows back into view, and when they don't fit for a moment
+  // (the page is often briefly smaller than what is in it) it resets the playlist to its smallest size. Minapp stacks and
+  // measures the windows itself, so that handler never gets the event; ours listens to 'minapp:resize'.
+  window.addEventListener('resize', (e) => {
+    e.stopImmediatePropagation();
+    try { webamp.store.dispatch({ type: 'BROWSER_WINDOW_SIZE_CHANGED', width: Math.max(document.documentElement.scrollWidth, innerWidth), height: Math.max(document.documentElement.scrollHeight, innerHeight) }); } catch {}
+    window.dispatchEvent(new Event('minapp:resize'));
+  }, true);
+
   const webamp = new Webamp({
     windowLayout: {
       main: { position: { top: 0, left: 0 }, shadeMode: false },
-      equalizer: { position: { top: 116, left: 0 }, closed: true },
-      playlist: { position: { top: 232, left: 0 }, closed: true },
+      equalizer: { position: { top: 116, left: 0 }, closed: !wasOpen('equalizer') },
+      playlist: { position: { top: 232, left: 0 }, closed: !wasOpen('playlist') },
       milkdrop: { position: { top: 0, left: 275 }, closed: true },
     },
     enableHotkeys: false,
   });
   webamp.onClose(() => api.quit());
   await webamp.renderWhenReady(document.getElementById('app'));
+  if (layout && Array.isArray(layout.size)) {
+    const size = layout.size.map((x) => Math.max(0, Math.min(30, Math.round(Number(x)) || 0)));
+    if (size.length === 2) webamp.store.dispatch({ type: 'WINDOW_SIZE_CHANGED', windowId: 'playlist', size });
+  }
 
   // ----- keep the animation cheap -----
   // The visualizer bars are paced to 30 fps (the original Winamp ran at about that rate), which halves their drawing
@@ -145,7 +163,7 @@
 
   // Webamp shoves its windows back into view when the viewport shrinks (the small widget is smaller than the player),
   // which would slide the skin out of the crop: put everything back at the corner after every resize.
-  window.addEventListener('resize', () => { if (widgetMode === 'off') return; for (const ms of [0, 60, 250]) setTimeout(() => { lastSig = ''; restack(); }, ms); });
+  window.addEventListener('minapp:resize', () => { if (widgetMode === 'off') return; for (const ms of [0, 60, 250]) setTimeout(() => { lastSig = ''; restack(); }, ms); });
 
   // Webamp clamps menus to the viewport, so open the viewport up *before* the
   // menu appears (O button / right-click), then shrink back once it closes.
@@ -162,6 +180,7 @@
   const windowOpen = (id) => { try { const g = webamp.store.getState().windows.genWindows[id]; return !!(g && g.open); } catch { return false; } };
   function setWidget(mode, fromUser) {
     mode = mode === 'small' || mode === 'large' ? mode : 'off';
+    const back = widgetMode !== 'off' && mode === 'off';
     widgetMode = mode;
     const root = document.documentElement, app = document.getElementById('app');
     root.classList.toggle('widget-small', mode === 'small');
@@ -175,17 +194,31 @@
     // the queue is open in the large widget, closed in the small one; leaving widget mode keeps whatever is open
     if (mode === 'large' && !windowOpen('playlist')) webamp.store.dispatch({ type: 'TOGGLE_WINDOW', windowId: 'playlist' });
     if (mode === 'small' && windowOpen('playlist')) webamp.store.dispatch({ type: 'TOGGLE_WINDOW', windowId: 'playlist' });
+    if (back) { // back to the full player: the windows that were open before the widget
+      let was = null; try { was = JSON.parse(localStorage.getItem('minapp.layout') || 'null'); } catch {}
+      if (was) for (const id of ['equalizer', 'playlist']) if (windowOpen(id) !== !!was[id]) webamp.store.dispatch({ type: 'TOGGLE_WINDOW', windowId: id });
+    }
     lastSig = ''; lw = 0; lh = 0;
     if (fromUser) api.widgetSet(mode);
   }
   api.onWidget((m) => setWidget(m, false));
   api.widgetGet().then((m) => { if (m && m !== 'off') setWidget(m, false); }).catch(() => {});
 
+  let savedLayout = '';
+  function saveLayout() {
+    if (widgetMode !== 'off') return; // the widgets open and close windows for themselves
+    const g = webamp.store.getState().windows.genWindows, pl = g.playlist, sz = (pl && pl.size) || [0, 0];
+    const now = JSON.stringify({ equalizer: windowOpen('equalizer'), playlist: windowOpen('playlist'), size: [plWide === null ? sz[0] : plWide, sz[1]] });
+    if (now === savedLayout) return;
+    savedLayout = now; try { localStorage.setItem('minapp.layout', now); } catch {}
+  }
+
   // keep the Electron window sized to the Winamp windows (and any open menu)
   let lw = 0, lh = 0, lo = 0;
   setInterval(() => {
     if (document.hidden) return;
     restack();
+    saveLayout();
     // only the few top-level boxes are measured (cheap); a full-tree scan every tick made the playlist feel laggy
     const els = [...document.querySelectorAll('#main-window, #equalizer-window, #playlist-window, #playlist-window-shade, #milkdrop-window, #dl-panel, #whatsnew-panel, #milk-panel, #album-tab, #info-tab, #lists-tab')];
     for (const c of document.body.children) {
@@ -213,7 +246,14 @@
   }, 150);
 
   // menu item / Cmd+Shift+K -> show or hide the Milkdrop window
+  // without working graphics (WebGL 2) Milkdrop takes the whole player down with it, so that is tested first
+  let glOk = null;
+  const canMilk = () => {
+    if (!glOk) { const c = document.createElement('canvas'), g = c.getContext('webgl2'); glOk = !!g; const x = g && g.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); }
+    return glOk;
+  };
   api.onMilkdrop(() => {
+    if (!windowOpen('milkdrop') && !canMilk()) { api.milkNoGl(); return; }
     try { webamp.store.dispatch({ type: 'TOGGLE_WINDOW', windowId: 'milkdrop' }); }
     catch (e) { console.warn('milkdrop toggle failed', e); }
   });

@@ -318,7 +318,7 @@ export function initPlaylistView(webamp, api) {
     left.addEventListener('mousedown', viaCtrlClick); right.addEventListener('mousedown', viaCtrlClick);
     right.addEventListener('contextmenu', (e) => {
       e.preventDefault(); e.stopPropagation();
-      const r = rRows[rowOf(e)], song = r && !r.dim && !r.hint && !r.input ? songOf(r) : null;
+      const r = rRows[rowOf(e)], song = r && (!r.dim || (r.x && r.off < 0)) && !r.hint && !r.input ? songOf(r) : null;
       if (!song) { closePop(); return; }
       openPop(e.clientX, e.clientY, { song });
     });
@@ -440,6 +440,10 @@ export function initPlaylistView(webamp, api) {
     else sort = sort === k ? 'order' : k;
     sortOpen = false; rTop = 0; draw();
   }
+  document.addEventListener('mousedown', (e) => { // a click anywhere else closes the SORT choices
+    const m = document.getElementById('pv-sort');
+    if (sortOpen && m && !m.contains(e.target) && e.target !== btnEls.SORT) { sortOpen = false; draw(); }
+  }, true);
   function press(word) {
     if ((word === 'FIND' || word === 'SORT') && tab !== 'library' && tab !== 'playlist') setTab('library');
     if (word === 'FIND') { find = find === null ? '' : null; sortOpen = false; if (find === null && pick.kind === 'search') { results = null; listErr = ''; } rTop = 0; }
@@ -552,7 +556,7 @@ export function initPlaylistView(webamp, api) {
       });
       gripEl.addEventListener('pointermove', (e) => {
         if (!start) return;
-        const h = Math.max(0, Math.min(30, start.size[1] + Math.round((e.screenY - start.y) / 29)));
+        const h = Math.max(0, Math.min(30, start.size[1] + Math.round((e.screenY - start.y) / (outerWidth / innerWidth || 1) / 29)));
         const g = webamp.store.getState().windows.genWindows.playlist, sz = (g && g.size) || [0, 0];
         if (h !== sz[1]) webamp.store.dispatch({ type: 'WINDOW_SIZE_CHANGED', windowId: 'playlist', size: [sz[0], h] });
       });
