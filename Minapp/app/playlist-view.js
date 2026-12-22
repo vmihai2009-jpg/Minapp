@@ -448,7 +448,8 @@ export function initPlaylistView(webamp, api) {
     else if (word === 'MENU') { toggleMenu(); return; }
     else if (word === 'ADD') {
       if (!['spotify', 'youtube', 'ytmusic', 'local'].includes(pick.kind)) { if (tab !== 'library') setTab('library'); say('PICK A PLAYLIST ON THE LEFT'); return; }
-      working('ADDING...', api.listsAddCurrent(pick.kind, pick.id), 'COULD NOT ADD'); return;
+      const to = String(pick.name || 'PLAYLIST').slice(0, 40).toUpperCase(); // always named: the picked playlist is not in sight on the PLAYLIST tab
+      working(`ADDING TO ${to}...`, api.listsAddCurrent(pick.kind, pick.id).then((m) => (m === 'ADDED' ? `ADDED TO ${to}` : m)), 'COULD NOT ADD'); return;
     }
     draw();
   }

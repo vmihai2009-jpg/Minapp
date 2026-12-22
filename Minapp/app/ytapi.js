@@ -43,10 +43,12 @@ function create({ shell, dialog, readCfg, writeCfg, askText, getWin, log, onChan
     if (j.scope) writeCfg({ ytScope: j.scope });
   }
 
+  let renew = null;
   async function bearer() {
     if (access && Date.now() < exp) return access;
     const c = readCfg();
-    await tokenCall({ grant_type: 'refresh_token', refresh_token: c.ytRefresh, client_id: c.ytClientId, client_secret: c.ytClientSecret });
+    if (!renew) renew = tokenCall({ grant_type: 'refresh_token', refresh_token: c.ytRefresh, client_id: c.ytClientId, client_secret: c.ytClientSecret }).finally(() => { renew = null; }); // shared by everyone who asks at the same moment
+    await renew;
     return access;
   }
 

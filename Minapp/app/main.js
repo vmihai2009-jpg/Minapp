@@ -837,11 +837,14 @@ async function spotToken(form) {
   if (j.refresh_token) writeCfg({ spotRefresh: j.refresh_token });
   if (j.scope) writeCfg({ spotScope: j.scope }); // remembers what the login allows (playlists need more than the queue did)
 }
+let spotRenew = null;
 async function spotAccessToken() {
   if (spotAccess && Date.now() < spotExpires) return spotAccess;
   const cfg = readCfg();
   if (!cfg.spotRefresh || !cfg.spotClientId) return null;
-  await spotToken({ grant_type: 'refresh_token', refresh_token: cfg.spotRefresh, client_id: cfg.spotClientId });
+  // one renewal at a time, shared by everyone who asks: Spotify may replace the refresh token, and a second request with the old one is refused
+  if (!spotRenew) spotRenew = spotToken({ grant_type: 'refresh_token', refresh_token: cfg.spotRefresh, client_id: cfg.spotClientId }).finally(() => { spotRenew = null; });
+  await spotRenew;
   return spotAccess;
 }
 async function refreshSpotifyQueue() {
@@ -956,7 +959,7 @@ async function spotApi(path, tok) {
   const get = (t) => fetch('https://api.spotify.com/v1' + path, { headers: { Authorization: 'Bearer ' + t } });
   tok = await spotFresh(tok);
   let r = await get(tok);
-  if (r.status === 401) { spotAccess = null; const t = await spotFresh(''); if (t && t !== tok) r = await get(t); }
+  if (r.status === 401) { if (spotAccess === tok) spotAccess = null; const t = await spotFresh(''); if (t && t !== tok) r = await get(t); }
   const fail = (m, more) => Object.assign(new Error(m), { status: r.status, ...more });
   if (r.status === 429) throw fail('Spotify is busy, try again in a moment', { retryAfter: Number(r.headers.get('retry-after')) || 2 });
   if (r.status === 401 || r.status === 403) throw fail('HTTP ' + r.status, { auth: true });
