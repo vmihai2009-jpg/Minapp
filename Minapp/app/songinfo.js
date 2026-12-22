@@ -22,8 +22,10 @@ function clean(artist, title) {
   let a = String(artist || '').trim(), t = String(title || '').trim();
   a = a.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
   t = t.replace(/\s*[([{][^)\]}]*[)\]}]/g, (m) => (NOISE.test(m) ? '' : m));
-  const dash = t.split(/\s+[-–—]\s+/);
-  if (dash.length > 1 && NOISE.test(dash[dash.length - 1]) && dash.length > 1) { dash.pop(); t = dash.join(' - '); }
+  t = t.replace(/\s+(feat\.?|ft\.?)\s+.*$/i, ''); // first of all: "Artist - Song ft. Someone" must not make "Song" look like filler below
+  const dash = t.split(/\s+[-–—]\s+/), last = dash[dash.length - 1];
+  // "... - Official Video", "... - Remastered 2011" goes. With only two parts the last one is the song itself, unless it is nothing but such words
+  if (dash.length > 1 && NOISE.test(last) && (dash.length > 2 || /^((the|music|full|new|original|extended|radio|single|album|\d{4})\s+)*(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|remaster(ed)?|version|edit|mix|mono|stereo|live|explicit|\s|\d{4})+$/i.test(last))) { dash.pop(); t = dash.join(' - '); }
   const parts = t.split(/\s+[-–—]\s+/);
   const n = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   // "Artist - Song" in the title: use it unless the artist we were given is itself part of the song name
