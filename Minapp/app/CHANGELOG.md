@@ -8,9 +8,9 @@
 - A slow answer from Spotify no longer empties the playlist.
 - Windows: closing or updating Minapp while it jumps to a later song no longer leaves Spotify muted.
 - The playlist no longer collapses to its smallest size when the player changes size or a panel opens.
-- When a panel or a bigger size would push Minapp off the screen, it moves back in.
+- When a panel or a bigger size would push Minapp off the screen, it moves in, and goes back to where you put it once there is room. Very large sizes can still be taller than the screen.
 - The desktop widgets show the right part of the player when the album panel is open, and the playlist comes back afterwards.
-- Milkdrop on a computer without working graphics gives a message instead of blanking the player.
+- Milkdrop on a computer without 3D graphics support gives a message instead of blanking the player.
 - The playlist's bottom edge follows the mouse at every size, sizes like 0.75x no longer lose the last column, the SORT choices close when you click elsewhere, and played songs can be right-clicked.
 - The YouTube window always opens inside the screen, without a menu bar. The YouTube Music window hides when you switch to another source. "YouTube link" opens one window, not several.
 - Opening a panel while dragging Minapp no longer shrinks the playlist.

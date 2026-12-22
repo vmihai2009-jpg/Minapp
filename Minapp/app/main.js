@@ -2887,46 +2887,58 @@ ipcMain.handle('spotify:cmd', (_e, cmd, arg) => doCmd(cmd, arg));
 
 // ---------- window + skins ----------
 const winSize = (px) => Math.ceil(px * zoom - 0.01); // rounded up: rounding down cut off the last column of pixels at sizes like 0.75x
-// When the window grew past the edge of the screen (a panel opened, a bigger size), move it back in. Only for growth: a
-// window put half off the screen by hand stays there. The top left corner wins when it is larger than the screen.
-function keepOnScreen(old) {
-  if (dragTimer || rescaleTimer || !win || win.isDestroyed()) return;
-  const b = win.getBounds(), d = screen.getDisplayMatching(old).workArea;
-  let { x, y } = b;
-  if (b.x + b.width > d.x + d.width && b.x + b.width > old.x + old.width) x = d.x + d.width - b.width;
-  if (b.y + b.height > d.y + d.height && b.height > old.height) y = d.y + d.height - b.height;
-  if (x < d.x && b.width > old.width) x = d.x;
-  if (y < d.y && b.height > old.height) y = d.y;
-  if (x !== b.x || y !== b.y) win.setBounds({ x, y, width: b.width, height: b.height });
+// home = the place the user gave the player itself (not the window's corner: the album panel opens to its left), and how far
+// the window hung over each edge of the screen when they put it there. The window is always placed from it: a panel or a
+// bigger size that would go off the screen pushes the window in, and it goes back once there is room again.
+let home = null, placed = null, asked = '', artOff = 0, posOld = false;
+function screenAt(x, y) { return screen.getDisplayMatching({ x: Math.round(x), y: Math.round(y), width: winSize(275), height: winSize(116) }).workArea; }
+function setHome(b, off) { // b = the window's bounds now, off = how much of it is left of the player
+  const x = b.x + off, d = screenAt(x, b.y);
+  home = { x, y: b.y, over: [d.x - b.x, d.y - b.y, b.x + b.width - d.x - d.width, b.y + b.height - d.y - d.height].map((n) => Math.max(0, n)) };
+}
+// moved by something other than us (Windows' own shortcuts, a screen that was unplugged): that is the new place
+function noticeMove() {
+  if (!placed || dragTimer || rescaleTimer || win.isMinimized()) return;
+  const b = win.getBounds();
+  if (Math.abs(b.x - placed.x) > 2 || Math.abs(b.y - placed.y) > 2) { setHome(b, placed.off); asked = ''; }
+}
+function place() {
+  if (!win || win.isDestroyed() || dragTimer) return; // a drag places the window itself
+  const width = winSize(lastSize.w), height = winSize(lastSize.h), off = Math.round(artOff * zoom);
+  if (rescaleTimer) { win.setContentSize(width, height); return; }
+  noticeMove();
+  if (!home) setHome(win.getBounds(), 0);
+  const d = screenAt(home.x, home.y), [l, t, r, b] = home.over;
+  // the top left corner wins when the window is larger than the screen
+  const x = Math.max(d.x - l, Math.min(home.x - off, d.x + d.width + r - width)), y = Math.max(d.y - t, Math.min(home.y, d.y + d.height + b - height));
+  const want = [x, y, width, height].join();
+  if (want === asked) return; // nothing changed: the window is left alone; re-applying it made it shiver on a busy Mac
+  asked = want;
+  win.setBounds({ x, y, width, height });
+  const now = win.getBounds();
+  placed = { x: now.x, y: now.y, off };
+}
+// after a drag: where the window is now is the place the user chose
+function dropped() {
+  const b = win.getBounds(), off = Math.round(artOff * zoom);
+  setHome(b, off); placed = { x: b.x, y: b.y, off }; asked = '';
+  savePos();
 }
 function applySize() {
   if (!win || win.isDestroyed()) return;
-  const old = win.getBounds();
-  sizedZoom = zoom;
   win.webContents.setZoomFactor(zoom);
-  win.setContentSize(winSize(lastSize.w), winSize(lastSize.h));
-  keepOnScreen(old);
+  place();
 }
 // off = width of the album tab on the player's left: the window grows leftwards so the player itself stays where it is
-let artOff = 0, posOld = false;
 ipcMain.on('win:size', (_e, w, h, off = 0) => {
-  const before = win && !win.isDestroyed() ? win.getBounds() : null;
-  if (!before) return;
-  const same = lastSize.w === w && lastSize.h === h && sizedZoom === zoom;
+  if (!win || win.isDestroyed()) return;
   lastSize = { w, h };
   off = Math.max(0, Math.min(200, Math.round(Number(off) || 0)));
   // a position saved by 1.9.92 or older already includes the open panel: the panel opening at the start must not move it again
-  if (posOld && off && !artOff) { artOff = off; posOld = false; }
-  if (win && !win.isDestroyed() && off !== artOff) {
-    const b = win.getBounds();
-    win.setBounds({ x: b.x - Math.round((off - artOff) * zoom), y: b.y, width: b.width, height: b.height });
-    artOff = off;
-  }
-  if (!same) applySize();
-  // (nothing changed: the window is left alone; re-applying it made it shiver on a busy Mac)
-  keepOnScreen(before);
+  if (posOld && off && home) { home.x += Math.round(off * zoom); posOld = false; }
+  artOff = off;
+  place();
 });
-let sizedZoom = null;
 // Click-through: the window is one see-through box around the player, playlist, panels... so the gaps between them used to
 // swallow clicks meant for other apps. The page reports where its visible parts are; we watch the cursor and let clicks fall
 // through to whatever is behind whenever it is over a gap. (Polling, not forwarded mouse events: it works the same on Mac and
@@ -2983,7 +2995,7 @@ ipcMain.handle('art:get', async (_e, url) => {
 // Dragging uses the cursor position instead of CSS drag regions (so menus stay clickable).
 // setBounds with the original size avoids the Windows high-DPI bug where setPosition makes the window grow.
 // The window snaps to screen edges like classic Winamp.
-let dragTimer = null, rescaleTimer = null, menuAt = 0; // menuAt: when a right-click menu last opened or closed
+let dragTimer = null, rescaleTimer = null, dragMoved = false, menuAt = 0; // menuAt: when a right-click menu last opened or closed
 function snapPos(x, y, w, h) {
   if (readCfg().snap === false) return [x, y];
   const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) }).workArea, T = 14;
@@ -2991,11 +3003,10 @@ function snapPos(x, y, w, h) {
   if (Math.abs(y - d.y) < T) y = d.y; else if (Math.abs(y + h - (d.y + d.height)) < T) y = d.y + d.height - h;
   return [x, y];
 }
-// what is remembered is where the player itself is, not the window's corner: the album panel opens to the left of it
-function savePos() { try { if (win && !win.isDestroyed()) { const [x, y] = win.getPosition(); writeCfg({ pos: { x: x + Math.round(artOff * zoom), y, player: true } }); } } catch {} }
+function savePos() { try { if (win && !win.isDestroyed()) { noticeMove(); if (home) writeCfg({ pos: { ...home, player: true } }); } } catch {} }
 function stopDrags() {
-  if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); }
-  if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); }
+  if (dragTimer) { clearInterval(dragTimer); dragTimer = null; if (dragMoved) dropped(); else place(); } // a click without moving is not a new place
+  if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; if (dragMoved) dropped(); else place(); buildMenu(); }
 }
 ipcMain.on('win:dragstart', () => {
   if (!win || Date.now() - menuAt < 700) return;
@@ -3003,13 +3014,14 @@ ipcMain.on('win:dragstart', () => {
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), art0 = artOff;
   const t0 = Date.now();
   let lastC = c0, moved = t0;
+  dragMoved = false;
   dragTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(dragTimer); dragTimer = null; return; }
     if (Date.now() - t0 > 400 && !win.isFocused()) { stopDrags(); return; } // lost focus = mouse released elsewhere
     const c = screen.getCursorScreenPoint();
     // The window moves with the cursor, so the page never sees the mouse move and cannot notice a lost button-release.
     // Backstop: a cursor that stays put for 4 s ends the drag (a real drag is grabbed again with one click).
-    if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); } else if (Date.now() - moved > 4000) { stopDrags(); return; }
+    if (c.x !== lastC.x || c.y !== lastC.y) { lastC = c; moved = Date.now(); dragMoved = true; } else if (Date.now() - moved > 4000) { stopDrags(); return; }
     // the size is the one the page last asked for, so a panel or window that opens during the drag gets its room
     const w = winSize(lastSize.w), h = winSize(lastSize.h);
     const [x, y] = snapPos(b0.x + c.x - c0.x - Math.round((artOff - art0) * zoom), b0.y + c.y - c0.y, w, h);
@@ -3021,6 +3033,7 @@ ipcMain.on('win:rescale-start', (_e, edge) => {
   if (!win || win.isDestroyed() || rescaleTimer || !['left', 'right', 'top', 'bottom'].includes(edge)) return;
   const c0 = screen.getCursorScreenPoint(), b0 = win.getBounds(), z0 = zoom, horiz = edge === 'left' || edge === 'right';
   let lastRC = c0, movedR = Date.now();
+  dragMoved = false;
   rescaleTimer = setInterval(() => {
     if (!win || win.isDestroyed()) { clearInterval(rescaleTimer); rescaleTimer = null; return; }
     const c = screen.getCursorScreenPoint();
@@ -3028,16 +3041,16 @@ ipcMain.on('win:rescale-start', (_e, edge) => {
     const d = edge === 'right' ? c.x - c0.x : edge === 'left' ? c0.x - c.x : edge === 'bottom' ? c.y - c0.y : c0.y - c.y;
     const z = Math.max(0.5, Math.min(3, Math.round(z0 * ((horiz ? b0.width : b0.height) + d) / (horiz ? b0.width : b0.height) * 20) / 20)); // steps of 0.05
     if (z === zoom) return;
-    zoom = z; writeCfg({ zoom, zoomSet: 2 });
-    sizedZoom = zoom; win.webContents.setZoomFactor(zoom);
+    zoom = z; dragMoved = true; writeCfg({ zoom, zoomSet: 2 });
+    win.webContents.setZoomFactor(zoom);
     const w = winSize(lastSize.w), h = winSize(lastSize.h);
     // keep the corner opposite to the dragged edge in place
     const x = edge === 'left' ? b0.x + b0.width - w : b0.x, y = edge === 'top' ? b0.y + b0.height - h : b0.y;
     win.setBounds({ x, y, width: w, height: h });
   }, 30);
 });
-ipcMain.on('win:rescale-end', () => { if (rescaleTimer) { clearInterval(rescaleTimer); rescaleTimer = null; savePos(); buildMenu(); } });
-ipcMain.on('win:dragend', () => { if (dragTimer) { clearInterval(dragTimer); dragTimer = null; savePos(); } });
+ipcMain.on('win:rescale-end', stopDrags);
+ipcMain.on('win:dragend', stopDrags);
 let albumUi = { look: 'case', spin: false, open: false, filter: 'dots32', big: false }; // what the album panel shows, for the menu's ticks
 let infoUi = { open: false, kind: 'lyrics' };
 ipcMain.on('info:state', (_e, st) => { if (st && typeof st === 'object') { infoUi = { open: !!st.open, kind: st.kind === 'artist' ? 'artist' : 'lyrics' }; buildMenu(); } });
@@ -3431,7 +3444,10 @@ function restorePos(pos) {
     const a = d.workArea;
     return pos.x > a.x - 100 && pos.x < a.x + a.width - 60 && pos.y >= a.y - 4 && pos.y < a.y + a.height - 40;
   });
-  if (ok) win.setPosition(Math.round(pos.x), Math.round(pos.y));
+  if (!ok) return;
+  win.setPosition(Math.round(pos.x), Math.round(pos.y));
+  setHome({ x: Math.round(pos.x), y: Math.round(pos.y), width: winSize(275), height: winSize(116) }, 0);
+  if (Array.isArray(pos.over) && pos.over.length === 4 && pos.over.every((n) => Number.isFinite(n) && n >= 0)) home.over = pos.over;
 }
 
 app.on('activate', () => { if (win && !win.isVisible()) { win.show(); win.focus(); } });
@@ -3491,7 +3507,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, autoplayPolicy: 'no-user-gesture-required' },
   });
   restorePos(cfg.pos);
-  if (cfg.pos && !cfg.pos.player) { posOld = true; setTimeout(() => { posOld = false; }, 15000); }
+  if (cfg.pos && !cfg.pos.player) posOld = true;
   // dropping a file on the window must never navigate away from the player
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -3522,6 +3538,7 @@ app.whenReady().then(() => {
   win.webContents.on('did-finish-load', () => {
     if (global.__minappExt) { try { fs.rmSync(global.__minappExt, { force: true }); } catch {} }
     applySize();
+    setTimeout(() => { posOld = false; }, 4000); // the panel remembered as open is back by now
     setTimeout(applyAudio, 1200); // start the visualizer / restore the equalizer once the page is up
   });
   win.on('closed', () => app.quit());
