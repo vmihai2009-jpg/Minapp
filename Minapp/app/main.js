@@ -1173,32 +1173,23 @@ async function copyToYouTube(id, name, from) {
     dialog.showMessageBox(win, { type: 'error', message: 'Could not copy the playlist', detail: String((e && e.message) || e) });
   } finally { await copyBar(false); }
 }
-// The closest Spotify track for a song or a video { title, artist or channel, ms }: { best (as matcher.pick gives it, or null), searched (false = Spotify never answered) }
+// The closest Spotify track for a song or a video { title, artist or channel, ms }: { best (what matcher.find gives, or null), searched (false = Spotify never answered) }
+// Throws { auth } when the sign-in is refused and { limit } when Spotify wants a longer pause than is worth waiting for
 async function searchSpotify(v, tok) {
-  let best = null, searched = false;
-  const seen = [];
-  const ask = async (q) => {
-    let j = null;
-    for (let a = 0; a < 2 && !j; a++) j = await spotApi('/search?type=track&limit=10&q=' + encodeURIComponent(q), tok).catch((e) => { if (e.auth) throw e; return null; });
-    if (!j) return [];
-    searched = true;
-    const got = ((j.tracks && j.tracks.items) || []).filter(Boolean).map((x) => ({ artist: (x.artists || []).map((a) => a.name).join(', '), title: x.name, ms: x.duration_ms || 0, uri: x.uri }));
-    seen.push(...got);
-    return got;
-  };
-  for (const g of matcher.videoGuesses(v)) {
-    for (const q of g.lines) {
-      const r = matcher.pick(g.want, await ask(q));
-      if (r.best && (!best || r.score > best.score)) best = r;
-      if (r.level === 'sure') return { best, searched };
+  let searched = false;
+  const best = await matcher.find(v, async (q) => {
+    let j;
+    try { j = await spotRead('/search?type=track&limit=10&q=' + encodeURIComponent(q), tok); }
+    catch (e) {
+      if (e.auth) throw e;
+      if (e.status === 429) throw Object.assign(new Error('Spotify allows no more searches for now'), { limit: true, retryAfter: e.retryAfter || 0 });
+      log('spotify search: ' + e.message);
+      return [];
     }
-    if (best && best.level !== 'none') break; // the other way round is only for titles that gave nothing
-  }
-  if ((!best || best.level === 'none') && !v.artist) {
-    const hit = seen.find((c) => matcher.sameWords(v, c));
-    if (hit) best = { best: hit, score: 0.6, level: 'maybe', why: ['found by the words in the title'] };
-  }
-  return { best, searched };
+    searched = true;
+    return ((j.tracks && j.tracks.items) || []).filter(Boolean).map((x) => ({ artist: (x.artists || []).map((a) => a.name).join(', '), title: x.name, ms: x.duration_ms || 0, uri: x.uri }));
+  });
+  return { best: best.best ? best : null, searched };
 }
 // the songs of a YouTube-side list: [{ id, title, channel }]
 async function ytVids(kind, id) {
@@ -1223,17 +1214,28 @@ async function copyToSpotify(kind, id, name) {
     const vids = kind === 'soundcloud' ? (await scTracksCached(id)).map((t) => ({ title: t.title, channel: t.artist, ms: t.ms || 0 })) : await ytVids(kind, id);
     const tok = await spotAccessToken();
     const uris = [];
+    let twice = 0, limit = ''; // the same song under two videos; Spotify's limit
     for (let i = 0; i < vids.length && !copyStop; i++) {
-      const c = matcher.videoGuesses(vids[i])[0].want;
+      const c = matcher.wanted(vids[i]), nm = (c.artist ? c.artist + ' - ' : '') + c.title;
+      if (/^\[?(private|deleted) video\]?$/i.test(String(vids[i].title).trim())) { failed.push({ name: 'Video ' + (i + 1), reason: 'Private or deleted on YouTube' }); continue; }
       copyNote(i + 1, vids.length, 'Finding on Spotify: ' + c.title);
-      const { best, searched } = await searchSpotify(vids[i], tok);
-      const nm = (c.artist ? c.artist + ' - ' : '') + c.title;
+      let got;
+      try { got = await searchSpotify(vids[i], tok); }
+      catch (e) {
+        if (!e.limit) throw e;
+        const h = e.retryAfter / 3600;
+        limit = `Spotify allows no more searches for now${e.retryAfter ? ` (try again in about ${h >= 1 ? Math.ceil(h) + ' hour' + (h > 1 ? 's' : '') : Math.max(1, Math.ceil(e.retryAfter / 60)) + ' min'})` : ''}, so ${vids.length - i} songs were not looked up. `;
+        for (const v of vids.slice(i)) { const w = matcher.wanted(v); failed.push({ name: (w.artist ? w.artist + ' - ' : '') + w.title, reason: 'Not looked up: Spotify\'s search limit was reached' }); }
+        break;
+      }
+      const { best, searched } = got;
       if (best && best.level !== 'none') {
-        if (!uris.includes(best.best.uri)) uris.push(best.best.uri);
+        if (uris.includes(best.best.uri)) twice++; else uris.push(best.best.uri);
         if (best.level === 'maybe') uncertain.push({ name: nm, reason: 'used "' + best.best.artist + ' - ' + best.best.title + '"' + (best.why.length ? ' (' + best.why.join(', ') + ')' : '') });
-      } else failed.push({ name: nm, reason: searched ? 'No close match on Spotify (only other songs came up)' : 'Spotify search failed' });
+      } else failed.push({ name: nm, reason: searched ? 'No close match on Spotify' + (best ? ' (closest: "' + best.best.artist + ' - ' + best.best.title + '")' : '') : 'Spotify search failed' });
     }
-    if (!uris.length) { await reportDialog({ message: copyStop ? 'Stopped.' : 'Nothing found on Spotify', failed, uncertain, logName: 'copy-to-spotify-' + name, what: 'found' }); return; }
+    log(`copy to spotify: ${vids.length} songs, ${uris.length} found, ${uncertain.length} less sure, ${failed.length} not found`);
+    if (!uris.length) { await reportDialog({ message: copyStop ? 'Stopped.' : 'Nothing found on Spotify', detail: limit, failed, uncertain, logName: 'copy-to-spotify-' + name, what: 'found' }); return; }
     let pl;
     try { pl = await spotSend('POST', '/me/playlists', tok, { name, public: false, description: 'Made by Minapp' }); }
     catch { const me = await spotApi('/me', tok); pl = await spotSend('POST', `/users/${encodeURIComponent(me.id)}/playlists`, tok, { name, public: false, description: 'Made by Minapp' }); }
@@ -1242,7 +1244,7 @@ async function copyToSpotify(kind, id, name) {
       try { await spotSend('POST', `/playlists/${pl.id}/items`, tok, { uris: chunk }); } catch { await spotSend('POST', `/playlists/${pl.id}/tracks`, tok, { uris: chunk }); }
     }
     spotLists = null;
-    const r = await reportDialog({ message: `Made "${name}" on Spotify with ${uris.length} of ${vids.length} songs`, detail: 'It is a private playlist on your account, and under SPOTIFY in the playlist panel.', failed, uncertain, logName: 'copy-to-spotify-' + name, what: 'found', buttons: ['Play it', 'OK'] });
+    const r = await reportDialog({ message: `Made "${name}" on Spotify with ${uris.length} of ${vids.length} songs`, detail: limit + 'It is a private playlist on your account, and under SPOTIFY in the playlist panel.' + (twice ? ` ${twice} video${twice === 1 ? ' is a song' : 's are songs'} already in it, so ${twice === 1 ? 'it was' : 'they were'} added once.` : ''), failed, uncertain, logName: 'copy-to-spotify-' + name, what: 'found', buttons: ['Play it', 'OK'] });
     if (r === 'Play it') await playSpotifyContext('spotify:playlist:' + pl.id);
   } catch (e) {
     if (e && e.auth) writeCfg({ spotScope: null });
@@ -1505,7 +1507,7 @@ async function copyToSoundCloud(kind, id, name) {
       const tok = readCfg().spotRefresh ? await spotAccessToken() : null;
       if (!tok) return dialog.showMessageBox(win, { message: 'Connect Spotify first', detail: 'Open the SPOTIFY folder in the playlist panel and click Connect.' });
       tracks = await spotPlaylistTracks(/^spotify:user:/.test(id) ? 'liked' : String(id).split(':').pop(), tok);
-    } else tracks = (await ytVids(kind, id)).map((v) => { return matcher.videoGuesses(v)[0].want; });
+    } else tracks = (await ytVids(kind, id)).map((v) => { return matcher.wanted(v); });
     const ids = [];
     for (let i = 0; i < tracks.length && !copyStop; i++) {
       const t = tracks[i], nm = (t.artist ? t.artist + ' - ' : '') + t.title;
@@ -1941,7 +1943,7 @@ ipcMain.handle('song:action', async (_e, action, song, target) => {
       openCrate();
       return 'SENT TO CRATEDIGGER';
     }
-  } catch (e) { log('song action ' + action + ': ' + ((e && e.message) || e)); return e && e.auth ? 'CONNECT AGAIN (MENU > ACCOUNTS)' : 'DID NOT WORK'; }
+  } catch (e) { log('song action ' + action + ': ' + ((e && e.message) || e)); return e && e.auth ? 'CONNECT AGAIN (MENU > ACCOUNTS)' : e && e.limit ? 'SPOTIFY IS BUSY, TRY LATER' : 'DID NOT WORK'; }
   return null;
 });
 ipcMain.handle('lists:action', async (_e, action, kind, id, name) => {

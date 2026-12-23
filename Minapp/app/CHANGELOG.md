@@ -1,5 +1,10 @@
 # What's new in Minapp
 
+## 1.9.96
+- Copying a YouTube playlist to Spotify is much more accurate. Minapp now compares every word of the video's title and its channel with what Spotify offers, whatever way the uploader wrote it: "Artist - Song", "Song | Artist", Artist "Song", or only the song's name.
+- When Spotify says it is busy, Minapp waits and goes on instead of counting the song as not found. If Spotify's daily limit is reached, it keeps what it found and tells you.
+- The list of songs that were not found shows the closest one Spotify had.
+
 ## 1.9.95
 - Copying a YouTube playlist to Spotify finds many more songs. With "ft." in the video's title Minapp lost the song's name and searched for the artist only ("Shakira - Shakira"). The same goes for adding one song to Spotify, copying to SoundCloud, and lyrics.
 - Extended mixes, remixes and live versions are looked up as that version. Titles written as "Song - Artist" or without a dash are tried too, and a song by somebody else that is merely called like the artist is no longer used.
