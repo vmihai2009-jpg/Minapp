@@ -96,37 +96,92 @@ const lengthToMs = (s) => { const p = String(s || '').split(':').map(Number); re
 const ABOUT_VIDEO = /official|video|audio|lyric|visuali[sz]er|\bhd\b|\bhq\b|\b4k\b|\bm\/?v\b|premiere|out now|free (download|dl)/i;
 const ABOUT_VERSION = /mix\b|remix|\bedit\b|version|\blive\b|dub\b|bootleg|remaster|acoustic|instrumental|rework|flip\b|\bvip\b/i;
 const ONLY_VERSION = /^((\d{4}|original|extended|radio|club|album|single|digital|live|acoustic|instrumental|dub)\s+)*(mix|edit|version|live|dub|acoustic|instrumental|remaster(ed)?)(\s+\d{4})?$/i;
+const tidy = (s) => String(s || '').replace(/[\u200b-\u200f\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim(); // invisible characters some uploaders leave in
 function fromVideo(title, channel) {
   const same = (x, y) => { x = norm(x); y = norm(y); return !!x && !!y && (x === y || (Math.min(x.length, y.length) > 3 && (x.includes(y) || y.includes(x)))); };
   const topic = /\s+-\s+topic$/i.test(channel || ''); // YouTube's own music channels: the title is only the song's name
   const ch = String(channel || '').replace(/\s+-\s+topic$/i, '').replace(/\s*vevo$/i, '').trim();
-  const whole = String(title || '').replace(/\s+/g, ' ').trim();
+  const whole = tidy(title);
   let t = whole.replace(/\s*[([{][^()[\]{}]*[)\]}]/g, (m) => (ABOUT_VIDEO.test(m) && !ABOUT_VERSION.test(m) ? '' : m)).replace(/\s*\|\s*(official|lyric|music video|audio|visuali[sz]er).*$/i, '').trim() || whole;
   if (topic && ch) return { artist: ch, title: t };
   const m = /^(.+?)(?:\s+[-–—]\s+|\s*[–—]\s*|(?<=\S)-\s+)(.+)$/.exec(t);
-  if (!m) return { artist: ch, title: t };
+  if (!m) {
+    const q = /^(.+?)\s*(?:"([^"]+)"|“([^”]+)”|(?<=\s)['‘]([^'’]+)['’])(?=\s|$)/.exec(t), bars = t.split(/\s+\|\s+/); // Artist "Song" and Artist | Song
+    if (q) return { artist: q[1].trim(), title: q[2] || q[3] || q[4] };
+    if (bars.length > 1) return same(bars[0], ch) ? { artist: bars[0], title: bars[1] } : { artist: ch || bars[1], title: bars[0] };
+    return { artist: ch, title: t };
+  }
   let [, a, b] = m;
   if (ONLY_VERSION.test(b) && ch) return { artist: ch, title: t }; // "Song - Extended Mix"
   if (same(b, ch) && !same(a, ch)) [a, b] = [b, a]; // "Song - Artist" on the artist's own channel
+  b = b.split(/\s+\|\s+/)[0]; // "Artist - Song | Album | Label"
   return { artist: a.trim(), title: b.replace(/^["“]([^"“”]+)["”]/, '$1').trim() };
 }
-// How a video can be looked up in a music service, best guess first: [{ want: { artist, title, ms }, lines: [search words] }]
+// "(feat. X)" and "ft. X" go; the names in them still count as artists when a candidate is checked
 const noFeat = (s) => String(s || '').replace(/\s*[([{]\s*(feat\.?|ft\.?|featuring)\s[^)\]}]*[)\]}]/ig, '').replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/i, '').trim();
-function videoGuesses(v) {
-  const g = v.artist ? { artist: v.artist, title: v.title } : fromVideo(v.title, v.channel), ms = v.ms || 0;
-  const one = (artist, title) => {
-    artist = noFeat(artist); title = noFeat(title) || title;
-    const first = artist.split(/\s*(?:,|;|&| x )\s*/i)[0].trim(), plain = title.replace(/\s*[([{][^)\]}]*[)\]}]/g, '').trim() || title;
-    return { want: { artist, title, ms }, lines: [...new Set([artist ? `track:${title} artist:${first || artist}` : title, `${artist} ${title}`.trim(), `${first} ${plain}`.trim()])] };
-  };
-  const out = [one(g.artist, g.title)];
-  if (!v.artist && g.artist && / [-–—] /.test(v.title) && !/ [-–—] /.test(g.title)) out.push(one(g.title, g.artist)); // "Song - Artist", as on lyrics channels
-  return out;
+const oneOf = (a) => a.split(/\s*(?:,|;|&|\s+x\s+|\s+vs\.?\s+)\s*/i)[0].trim() || a;
+// what a video (or a song with a known artist) most likely is: { artist, title, ms }
+function wanted(v) {
+  const g = v.artist ? { artist: v.artist, title: v.title } : fromVideo(v.title, v.channel);
+  return { artist: noFeat(g.artist), title: noFeat(g.title) || g.title, ms: v.ms || 0 };
 }
-// A title without a dash on somebody else's channel ("shakira hips dont lie lyrics"): does it hold the words of the artist and the song?
-function sameWords(v, c) {
-  const words = (s) => toks(noFeat(s).replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/['’]/g, '')).filter((x) => !/^(official|music|video|audio|lyrics?|hd|hq|4k)$/.test(x));
-  const d = durationFit(v.ms, c.ms), first = String(c.artist || '').split(', ')[0];
-  return d !== 0 && dice(words(v.title), words(first + ' ' + c.title)) >= 0.8;
+const VIDEO_WORDS = new Set('official officiel oficial offizielles offizieller musik music video videoclip clip audio lyric lyrics letra visualizer visualiser hd hq 4k uhd mv m v full song new premiere directors cut performance prod explicit clean topic vevo the a feat ft featuring and'.split(' '));
+const words = (s) => toks(String(s || '').replace(/['’‘`´]/g, '')).filter((x) => !VIDEO_WORDS.has(x));
+const plainName = (s) => norm(String(s || '').replace(/^the\s+/i, ''));
+// Does this Spotify song fit the video? Looks at every word of the video's title and its channel, in any order, so it does not
+// matter whether the uploader wrote "Artist - Song", "Song | Artist", "Artist 'Song'" or only the song's name. 0..1, and why not 1
+function videoFit(v, c) {
+  const vt = tidy(v.title), ch = String(v.artist || v.channel || '').replace(/\s+-\s+topic$/i, '').replace(/\s*vevo$/i, ''), why = [];
+  let ct = noFeat(c.title).replace(/\s*[([{][^)\]}]*[)\]}]/g, (m) => (NOISE.test(m) || /\bfrom\b/i.test(m) ? '' : m)).replace(/\s+[-–—]\s+(from\b.*|(\d{4}\s+)?(digital\s+)?remaster.*|[^-–—]*\b(version|vers[aãi]o\w*|versi[oó]n|edit|original mix|extended mix|ao vivo|en vivo|vivo|live)\b[^-–—]*|bonus track.*)$/i, '');
+  const all = words(vt), have = new Set(all), must = words(noFeat(vt)), cw = words(ct);
+  const joined = norm(vt), title = norm(ct);
+  let t = cw.length ? cw.filter((x) => have.has(x)).length / cw.length : (title && joined.includes(title) ? 1 : 0);
+  if (t < 1 && title.length > 4 && joined.includes(title)) t = 1; // "Sexy Back" and "SexyBack"
+  let short = false;
+  if (t < 1) { // "Ain't No Woman (Like The One I've Got)": the part in brackets is often left out
+    const b = words(ct.replace(/\s*[([{][^)\]}]*[)\]}]/g, ''));
+    if (b.length && b.length < cw.length && b.every((x) => have.has(x))) { t = 1; short = true; }
+  }
+  if (!t) return { score: 0, why: ['different title'] };
+  const names = String(c.artist || '').split(/,\s*/).map((n) => n.trim()).filter(Boolean), both = plainName(ch), vtw = new Set(toks(vt + ' ' + ch));
+  const known = names.filter((n) => { const k = plainName(n); return k && (k.length > 3 ? joined.includes(k) || both.includes(k) || (both.length > 3 && k.includes(both)) : toks(n).every((x) => vtw.has(x))); });
+  const named = new Set([...cw, ...names.flatMap(words), ...words(ch)]), extra = must.filter((x) => !named.has(x) && !title.includes(x));
+  const rest = must.length ? extra.length / must.length : 0, d = durationFit(v.ms, c.ms);
+  // the song's words must not be only the artist's name again ("Shakira" by somebody else)
+  let s = 0.5 * t + (known.length ? 0.32 : 0) + 0.18 * (1 - Math.min(1, rest * 1.6));
+  if (t < 0.7) s = Math.min(s, 0.4);
+  if (short) s -= 0.04;
+  if (!known.length) { why.push('different artist'); s = t === 1 && !rest && d !== null && d >= 0.85 ? 0.72 : Math.min(s, 0.5); } // only the name of the song to go by: the length has to agree
+  if (rest > 0.4) why.push('the title says more');
+  const vv = versionsOf(vt), cv = versionsOf(c.title);
+  if (/\b(ao|en) vivo\b|- vivo\b/i.test(c.title)) cv.add('live');
+  if (/\b(ao|en) vivo\b/i.test(vt)) vv.add('live');
+  if (vv.has('cover') && !names.some((n) => plainName(n) === both)) { s = Math.min(s, 0.8); why.push('a cover'); }
+  for (const x of cv) if (!vv.has(x)) { s -= ['remastered', 'edit', 'radio edit'].includes(x) ? 0.03 : 0.2; why.push(x + ' version'); }
+  for (const x of vv) if (!cv.has(x)) { s -= 0.1; why.push('not the ' + x + ' version'); }
+  if (d !== null) { s += d >= 0.85 ? 0.03 : d === 0 ? -0.05 : 0; if (d === 0) why.push('different length'); }
+  return { score: Math.max(0, Math.min(1, s)), why };
 }
-module.exports = { fromVideo, videoGuesses, sameWords, score, pick, queries, norm, coreTitle, lengthToMs };
+// Finds a video or song { title, artist or channel, ms } in a music service. ask(words) resolves to [{ artist, title, ms, uri }].
+// The surest search goes first and it stops as soon as the answer is certain: the service allows only so many searches.
+// Resolves { best, score, level: 'sure' | 'maybe' | 'none', why }
+async function find(v, ask) {
+  const w = wanted(v), plain = w.title.replace(/\s*[([{][^)\]}]*[)\]}]/g, '').trim() || w.title, first = oneOf(w.artist);
+  const loose = words(noFeat(tidy(v.title))).join(' '), ch = String(v.artist || v.channel || '').replace(/\s+-\s+topic$/i, '').replace(/\s*vevo$/i, '').trim();
+  const parts = tidy(noFeat(v.title)).split(/\s+[-–—/]\s+|\s*[|:]\s*/).map((x) => words(oneOf(x)).join(' ')).filter(Boolean); // the first name out of each long list of names
+  const lines = [`${first} ${w.title}`, loose && norm(loose).includes(norm(ch)) ? loose : `${loose} ${ch}`, `track:${plain} artist:${first}`, parts.slice(0, 2).join(' '), `${parts[0] || ''} ${ch}`, plain];
+  let best = { best: null, score: 0, level: 'none', why: [] };
+  const done = new Set();
+  for (const q of lines.map((x) => x.replace(/\s+/g, ' ').trim())) {
+    const key = norm(q) + (/^track:/.test(q) ? '*' : '');
+    if (!norm(q) || done.has(key)) continue;
+    done.add(key);
+    for (const c of await ask(q)) {
+      const f = videoFit(v, c);
+      if (f.score > best.score + 0.001) best = { best: c, score: f.score, why: f.why, level: f.score >= 0.84 ? 'sure' : f.score >= 0.66 ? 'maybe' : 'none' };
+    }
+    if (best.level === 'sure') break;
+  }
+  return best;
+}
+module.exports = { fromVideo, wanted, videoFit, find, score, pick, queries, norm, coreTitle, lengthToMs };
