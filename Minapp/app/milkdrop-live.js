@@ -189,7 +189,7 @@ export async function initMilkLive(webamp, api, media) {
   function setDvd(on) { save({ dvd: !!on }); api.milkSet(S).catch(() => {}); flash(on ? 'DVD LOGO ON' : 'DVD LOGO OFF'); paint(); }
 
   // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
-  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, audPk = 0.3, audLk = 0.1, abuf = null, tbuf2 = null;
+  let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, audPk = 0.3, audLk = 0.1, audMk = 0.2, audHk = 0.1, abuf = null, tbuf2 = null;
   // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
   function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); why = 'clip failed, skipped'; next(true); }
   function layerShow(x) {
@@ -212,7 +212,10 @@ export async function initMilkLive(webamp, api, media) {
     audPk = Math.max(b, audPk * 0.997, 0.08); audLk = Math.max(l, audLk * 0.997, 0.02);
     let K = aud.K * 0.9; if (b > 0.25 && b > audBass * 1.18 && b > audPk * 0.7) K = 1;
     audBass += (b - audBass) * 0.05;
-    aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K };
+    // M (voices, synths: about 300 Hz to 2.5 kHz) and H (hi-hats: 6 to 14 kHz), each against its own recent peak
+    const hz = a.context.sampleRate / 2 / abuf.length, avg = (f, t) => { let s = 0, n = 0; for (let i = Math.floor(f / hz); i < Math.min(abuf.length, t / hz); i++) { s += abuf[i]; n++; } return n ? s / n / 255 : 0; };
+    const m = avg(300, 2500), h = avg(6000, 14000); audMk = Math.max(m, audMk * 0.997, 0.08); audHk = Math.max(h, audHk * 0.997, 0.05);
+    aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K, M: Math.pow(m / audMk, 2), H: Math.pow(h / audHk, 2) };
     return aud;
   }
   let inLast = 0;
@@ -409,12 +412,12 @@ export async function initMilkLive(webamp, api, media) {
     const mOn = S.mihai && mihai.length && milkOpen();
     if (!mOn && mihaiIn) { mihaiIn.remove(); mihaiIn = null; }
     if (mOn && !mihaiIn) mihaiIn = mihaiSurface(document, api.log, mihai.map((m) => m.url));
-    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), null);
+    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), null, audioNow(ts));
     if (!S.dvd || !milkOpen()) { if (dvdIn) dvdIn.hide(); return; }
     if (!dvdIn) dvdIn = dvdSurface(document, window);
     const r = milkRect();
     dvdIn.draw(ts, r);
-    if (mihaiIn) mihaiIn.draw(ts, r, dvdIn.corner);
+    if (mihaiIn) mihaiIn.draw(ts, r, dvdIn.corner, audioNow(ts));
   }
   requestAnimationFrame(dvdInTick);
 
@@ -561,7 +564,7 @@ export async function initMilkLive(webamp, api, media) {
       if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
-      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, out.dvd && out.dvd.corner); }
+      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, out.dvd && out.dvd.corner, audioNow(ts)); }
       else if (out.mihai) { out.mihai.remove(); out.mihai = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
       try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
@@ -620,7 +623,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop), at most 1.5 s late. OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
     { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
-    { k: 'mihai', label: 'MIHAI', tip: 'The chickens on top of any look: one at a time, then all three together. They change with every new look. When the logo hits a corner, the picture behind changes colour.', get: () => onOff(S.mihai), step: () => setMihai(!S.mihai) },
+    { k: 'mihai', label: 'MIHAI', tip: 'The chickens on top of whatever LOOK SET is on: one at a time, then all three together. They change with every new look, and the lines around them follow the music. When the logo hits a corner, the picture behind changes colour.', get: () => onOff(S.mihai), step: () => setMihai(!S.mihai) },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
     { k: 'dvdStyle', label: ' LOGO LOOK', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal), VHS TAPE (colour ghosts and scanlines) or CATIVA CD (a spinning CD with CÂTIVA MIHAI on it).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); } },
     { k: 'dvdSize', label: ' LOGO SCALE', tip: 'How big the DVD logo is: TINY, SMALL, MEDIUM, LARGE or HUGE.', get: () => String(S.dvdSize || 'medium').toUpperCase(), step: (d) => { save({ dvdSize: stepOf(DVD_SIZE_KEYS, S.dvdSize, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO ' + S.dvdSize.toUpperCase()); } },
