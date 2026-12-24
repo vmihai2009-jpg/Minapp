@@ -552,7 +552,7 @@ ipcMain.handle('milk:set', (_e, patch) => {
   for (const k of Object.keys(MILK_DEF)) if (patch && patch[k] !== undefined) clean[k] = patch[k];
   const next = { ...before, ...clean };
   writeCfg({ milk: next });
-  if (['category', 'dvd', 'dvdStyle', 'dvdSize'].some((k) => before[k] !== next[k])) { try { buildMenu(); } catch {} }
+  if (['category', 'dvd', 'dvdStyle', 'dvdSize', 'mihai'].some((k) => before[k] !== next[k])) { try { buildMenu(); } catch {} }
   if (before.input !== next.input || before.device !== next.device) { capRetries = 0; vizFailed = false; if (next.input === 'system') capExplicit = true; applyAudio(); }
   return next;
 });
@@ -573,7 +573,7 @@ ipcMain.handle('milk:loops', () => {
     return found.sort((a, b) => a.name.localeCompare(b.name));
   } catch (e) { log('loops list failed: ' + e.message); return []; }
 });
-// the three "Dream" clips that come with Minapp, for the MIHAI look set (app/mihai)
+// the three chickens, cut out of Mihai's "Dream" clips, that come with Minapp, for Milkdrop > Mihai (app/mihai)
 ipcMain.handle('milk:mihai', () => {
   try {
     const { pathToFileURL } = require('url');
@@ -626,7 +626,7 @@ async function runCapture(mode) {
 // Milkdrop settings (menu > Milkdrop settings): what the visuals listen to. 'auto' follows the music source as before;
 // 'system' always listens to everything the computer plays (Rekordbox or any other app); 'device' listens to one audio
 // input (a mixer, a controller's input, a virtual cable such as BlackHole or VB-Cable).
-const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+const MILK_DEF = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false, pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', mihai: false, fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 const milkCfg = () => ({ ...MILK_DEF, ...(readCfg().milk || {}) });
 // Mac: listening to the system sound needs "Screen & System Audio Recording". Asking macOS for it pops up a system dialog
 // every time Minapp tries without the permission, so Minapp only tries when it is already granted, or once when the person
@@ -3265,15 +3265,18 @@ function milkMenuItems(own) {
     ...(own ? [{ label: 'Next look', click: () => milkSend('next') }, { label: 'Previous look', click: () => milkSend('prev') }, { type: 'separator' }] : []),
     { label: 'Settings…', click: () => milkSend('panel') },
     { label: 'Looks', submenu: [
-      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus', 'mihai'].includes(m.category), click: () => milkSend('cat:xp') },
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(m.category), click: () => milkSend('cat:xp') },
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
       { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
-      { label: 'Mihai (your 3 chickens, DVD logo corner colours)', type: 'radio', checked: m.category === 'mihai', click: () => milkSend('cat:mihai') },
+    ] },
+    { label: 'Mihai', submenu: [
+      { label: 'Show the chickens on top', type: 'checkbox', checked: !!m.mihai, click: () => milkSend('mihai') },
+      { label: 'Next chicken', enabled: !!m.mihai, click: () => milkSend('mihai:next') },
     ] },
     { label: 'DVD logo', submenu: [
     { label: 'Show the bouncing logo', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
-    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape'], ['cativa', 'Câtiva disc (spinning)']]
+    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape'], ['cativa', 'Câtiva Mihai CD']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })) },
     { label: 'Logo size', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })) },

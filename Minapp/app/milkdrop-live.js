@@ -13,9 +13,10 @@
 import { setText, textBg } from './download-bar.js';
 import { SCENES, layerSurface } from './rave-3d.js';
 import { CATIVA_MASK } from './cativa-art.js';
+import { mihaiSurface } from './mihai.js';
 
 export const MILK_DEFAULTS = { input: 'auto', device: '', deviceName: '', sens: 1, cycleSec: 30, order: 'random', blendSec: 2.7, hardCut: false,
-  pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
+  pool: 'all', category: 'xp', dvd: false, dvdStyle: 'pixel', dvdSize: 'medium', mihai: false, fps: 60, quality: 1, names: true, display: 'auto', full: true, live: true, loved: [], banned: [] };
 
 const CYCLES = [0, 8, 15, 20, 30, 45, 60, 90, 120, 300];
 const BLENDS = [0, 1, 2.7, 4, 6, 10];
@@ -73,7 +74,7 @@ export async function initMilkLive(webamp, api, media) {
   // numbered from X0 up so they can share the same history, favourites and cycling as the presets.
   const X0 = 100000;
   let loops = [], mihai = [];
-  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name }))).concat(mihai.length ? [{ kind: 'trio', fit: true, urls: mihai.map((l) => l.url), name: 'MIHAI' }] : []);
+  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name })));
   const extraOf = (i) => (i >= X0 ? extras()[i - X0] : null);
   async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } try { mihai = (await api.milkMihai()) || []; } catch { mihai = []; } }
   const loopsReady = readLoops();
@@ -102,8 +103,7 @@ export async function initMilkLive(webamp, api, media) {
     }
     if (add.length) store.dispatch({ type: 'GOT_BUTTERCHURN_PRESETS', presets: add });
   }
-  const isMihai = (i) => i >= X0 && !!(extraOf(i) || {}).fit;
-  const inCat = (i) => S.category === 'mihai' ? (mihai.length ? isMihai(i) : i < X0) : isMihai(i) ? false : (S.category === 'raveplus' ? (loops.length ? i >= X0 && (extraOf(i) || {}).kind === 'video' : i >= X0) : i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
+  const inCat = (i) => (S.category === 'raveplus' ? (loops.length ? i >= X0 && (extraOf(i) || {}).kind === 'video' : i >= X0) : i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
   const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
   function pool() {
     const all = presets().map((p, i) => i).concat(extras().map((x, k) => X0 + k)).filter(inCat), b = banned(), l = loved();
@@ -123,7 +123,7 @@ export async function initMilkLive(webamp, api, media) {
       ++goT;
       if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
       mlog('look ' + x.name + ' (' + why + ', after ' + ageNow() + ' s)'); why = 'menu, key or set change';
-      cur = i; lastChange = Date.now();
+      cur = i; lastChange = Date.now(); mihaiNext();
       layerShow(x);
       if (out && out.viz && S.names) { try { out.viz.launchSongTitleAnim(x.name); } catch {} }
       paint();
@@ -140,7 +140,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!json) { mlog('look could not load: ' + nameOf(i)); slow.add(i); lastChange = Date.now() - Math.max(0, (S.cycleSec || 30) - 1) * 1000; return; }
     if (!back && cur != null && cur !== i) { hist.push(cur); if (hist.length > 60) hist.shift(); }
     mlog('look ' + nameOf(i) + ' (' + why0 + ', after ' + age0 + ' s, loaded in ' + (Date.now() - t0) + ' ms)');
-    cur = i; lastChange = Date.now();
+    cur = i; lastChange = Date.now(); mihaiNext();
     blendNow = cut ? 0 : S.blendSec;
     selfSelect = true;
     try { store.dispatch({ type: 'SELECT_PRESET_AT_INDEX', index: i, transitionType: cut ? 0 : 1 }); } finally { selfSelect = false; }
@@ -178,10 +178,10 @@ export async function initMilkLive(webamp, api, media) {
     if (c != null && inCat(c)) { cur = c; lastIdx = c; } else next(true);
   }, 400);
   function setCategory(c) {
-    if (!['xp', 'rave', 'xpplus', 'raveplus', 'mihai'].includes(c)) return;
-    save(c === 'mihai' ? { category: c, dvd: true } : { category: c }); // the MIHAI set is built around the bouncing logo
+    if (!['xp', 'rave', 'xpplus', 'raveplus'].includes(c)) return;
+    save({ category: c });
     api.milkSet(S).catch(() => {});
-    flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)', mihai: 'MIHAI' }[c] || 'WINDOWS XP LOOKS');
+    flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)' }[c] || 'WINDOWS XP LOOKS');
     next(false); // always show a look from the new set straight away, so the switch can be seen
     if (c !== 'xp') readLoops().then(() => { if (cur == null || !inCat(cur)) next(false); });
     paint();
@@ -190,7 +190,6 @@ export async function initMilkLive(webamp, api, media) {
 
   // ----- the 3D scene / video loop layer, over Milkdrop in the player window and in the output window -----
   let layerIn = null, layerItem = null, aud = { B: 0, L: 0, K: 0 }, audAt = 0, audBass = 0.2, audPk = 0.3, audLk = 0.1, abuf = null, tbuf2 = null;
-  const bands = new Float32Array(16), bandPk = new Float32Array(16).fill(0.3);
   // a clip the engine cannot play (an old codec such as Motion JPEG) is left out until the next start and the next look comes
   function loopFailed(x) { if (layerItem !== x) return; loops = loops.filter((l) => l.url !== x.url); why = 'clip failed, skipped'; next(true); }
   function layerShow(x) {
@@ -213,9 +212,7 @@ export async function initMilkLive(webamp, api, media) {
     audPk = Math.max(b, audPk * 0.997, 0.08); audLk = Math.max(l, audLk * 0.997, 0.02);
     let K = aud.K * 0.9; if (b > 0.25 && b > audBass * 1.18 && b > audPk * 0.7) K = 1;
     audBass += (b - audBass) * 0.05;
-    // 16 bands, low to high, each against its own recent peak (the MIHAI wall's equaliser)
-    const N = abuf.length; for (let i = 0; i < 16; i++) { const lo = Math.max(1, Math.floor(Math.pow(N * 0.6, i / 16))), hi = Math.max(lo + 1, Math.floor(Math.pow(N * 0.6, (i + 1) / 16))); let s = 0; for (let j = lo; j < hi; j++) s += abuf[j]; s /= (hi - lo) * 255; bandPk[i] = Math.max(s, bandPk[i] * 0.998, 0.08); bands[i] = Math.pow(s / bandPk[i], 2); }
-    aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K, S: bands };
+    aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K };
     return aud;
   }
   let inLast = 0;
@@ -227,7 +224,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!layerIn && !layerItem) return;
     if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed, () => S.blendSec || 1.5); layerIn.show(layerItem); }
     const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
-    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75, dvdIn && dvdIn.corner);
+    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
   }
   requestAnimationFrame(layerInTick);
 
@@ -242,7 +239,7 @@ export async function initMilkLive(webamp, api, media) {
   const DVD_SIZE_KEYS = ['tiny', 'small', 'medium', 'large', 'huge'];
   const dvdWidth = (w) => Math.min(w * 0.6, Math.max(DVD_MIN[S.dvdSize] || 70, w * (DVD_SIZES[S.dvdSize] || 0.15)));
   const DVD_STYLES = ['pixel', 'classic', 'neon', 'chrome', 'vhs', 'cativa'];
-  const DVD_NAMES = { pixel: 'PIXEL', classic: 'CLASSIC', neon: 'NEON', chrome: 'CHROME', vhs: 'VHS TAPE', cativa: 'CATIVA DISC' };
+  const DVD_NAMES = { pixel: 'PIXEL', classic: 'CLASSIC', neon: 'NEON', chrome: 'CHROME', vhs: 'VHS TAPE', cativa: 'CATIVA CD' };
   const sprites = new Map();
   function logoShape(c, w, h, fill, stroke, lineW) { // "DVD" over a flat disc with "VIDEO" cut out of it
     c.textAlign = 'center'; c.textBaseline = 'alphabetic';
@@ -259,7 +256,6 @@ export async function initMilkLive(webamp, api, media) {
     const key = style + '|' + hue + '|' + Math.round(lw) + '|' + k;
     let cv = sprites.get(key);
     if (cv) return cv;
-    if (style === 'cativa') { cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(lw * k); cativaDisc(cv.getContext('2d'), 0, 0, cv.width, hue, 0); return cv; } // a still picture (menu preview)
     if (sprites.size > 60) sprites.clear();
     cv = document.createElement('canvas');
     const col = `hsl(${hue} 100% 58%)`;
@@ -306,56 +302,56 @@ export async function initMilkLive(webamp, api, media) {
     sprites.set(key, cv);
     return cv;
   }
-  // ----- CATIVA DISC: the CÂTIVA MIHAI sticker lettering printed on a CD. The rim, light and grooves
-  // turn all the time; the lettering goes round once with them and then rests upright, so it can be read -----
+  // ----- CATIVA CD: the same pixel CD as the album panel's (silver rim, clear centre ring, hole, glints), printed with the
+  // CÂTIVA MIHAI lettering round the ring. It turns in small steps on its own pixel grid -----
   const cativaArt = new Image(); cativaArt.src = CATIVA_MASK;
-  const cativaText = new Map();
-  function cativaLetters(px) { // the white lettering at one size
-    if (!cativaArt.complete || !cativaArt.naturalWidth) return null;
-    let c = cativaText.get(px);
-    if (c) return c;
-    if (cativaText.size > 12) cativaText.clear();
-    c = document.createElement('canvas'); c.width = c.height = px;
-    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(cativaArt, 0, 0, px, px);
-    g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, px, px);
-    cativaText.set(px, c); return c;
-  }
-  function cativaDisc(g, x, y, d, hue, ts) {
-    const R = d / 2, cx = x + R, cy = y + R, spin = (ts || 0) / 1000 * 2.2; // radians; about one turn in 3 s
-    if (g.shadowBlur) { g.fillStyle = '#000'; g.beginPath(); g.arc(cx, cy, R * 0.98, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0; g.shadowColor = 'transparent'; } // the logo's shadow or corner glow, once
-    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
-    // face: the sticker colour (follows the logo colour), darker towards the edge
-    const face = g.createRadialGradient(cx, cy - R * 0.2, R * 0.1, cx, cy, R);
-    face.addColorStop(0, `hsl(${hue} 80% 46%)`); face.addColorStop(1, `hsl(${hue} 85% 30%)`);
-    g.fillStyle = face; g.fillRect(x, y, d, d);
-    // grooves: thin rings, with dashes that run round the disc
-    g.lineWidth = Math.max(1, d * 0.004);
-    for (let i = 0; i < 6; i++) { const rr = R * (0.55 + i * 0.07); g.strokeStyle = 'rgba(255,255,255,.10)'; g.setLineDash([rr * 0.5, rr * 0.35]); g.lineDashOffset = -spin * rr * (i % 2 ? 1 : -1); g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.stroke(); }
-    g.setLineDash([]);
-    // a soft light sweep that turns with the disc (under the lettering)
-    const sw = g.createConicGradient(spin, cx, cy);
-    [0, 0.12, 0.24, 0.5, 0.62, 0.74, 1].forEach((p, i) => sw.addColorStop(p, 'rgba(255,255,255,' + (i % 3 === 1 ? 0.3 : 0) + ')'));
-    g.fillStyle = sw; g.fillRect(x, y, d, d);
-    // the lettering turns once round with the disc, then stays upright long enough to be read (1.2 s turning, 2.8 s upright)
-    const ph = Math.min(1, ((ts || 0) % 4000) / 1200), turn = ph * ph * (3 - 2 * ph) * Math.PI * 2;
-    const lt = cativaLetters(Math.max(16, Math.min(512, Math.round(d * 1.68))));
-    if (lt) { g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = d * 0.012; g.translate(cx, cy); g.rotate(turn); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(lt, -d * 0.42, -d * 0.42, d * 0.84, d * 0.84); g.shadowBlur = 0; }
+  const CD = 97, CD_STEPS = 48, cdFrames = new Map();
+  function cativaCd(hue, step) { // one position of the disc, in one colour
+    const key = hue + '|' + step; let cv = cdFrames.get(key);
+    if (cv) return cv;
+    const ready = cativaArt.complete && cativaArt.naturalWidth;
+    if (cdFrames.size > 2 * CD_STEPS) cdFrames.clear();
+    cv = document.createElement('canvas'); cv.width = cv.height = CD;
+    const g = cv.getContext('2d', { willReadFrequently: true }), R = (CD - 1) / 2;
+    g.fillStyle = `hsl(${hue} 82% 40%)`; g.fillRect(0, 0, CD, CD);
+    g.save(); g.translate(CD / 2, CD / 2); g.rotate(step / CD_STEPS * Math.PI * 2);
+    if (ready) { g.imageSmoothingQuality = 'high'; g.drawImage(cativaArt, -CD / 2, -CD / 2, CD, CD); }
     g.restore();
-    // silver rim with a turning shine, and a thin dark outline
-    const rim = g.createConicGradient ? g.createConicGradient(spin, cx, cy) : null;
-    if (rim) { for (let i = 0; i <= 8; i++) rim.addColorStop(i / 8, i % 2 ? '#8d939b' : '#f4f6f8'); g.strokeStyle = rim; } else g.strokeStyle = '#cfd3d8';
-    g.lineWidth = d * 0.045; g.beginPath(); g.arc(cx, cy, R - d * 0.0225, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = Math.max(1, d * 0.008); g.beginPath(); g.arc(cx, cy, R - d * 0.004, 0, Math.PI * 2); g.stroke();
-    g.beginPath(); g.arc(cx, cy, R - d * 0.045, 0, Math.PI * 2); g.stroke();
+    const im = g.getImageData(0, 0, CD, CD), p = im.data;
+    for (let j = 0; j < CD; j++) for (let i = 0; i < CD; i++) {
+      const x = i - R, y = j - R, r = Math.hypot(x, y), o = (j * CD + i) * 4;
+      if (r > R + 0.3 || r < 4.6) { p[o + 3] = 0; continue; } // outside, and the hole
+      let c = null;
+      if (r > R - 1.2) c = [110, 114, 128];                   // outer edge
+      else if (r > R - 2.6) c = [214, 218, 228];              // silver rim
+      else if (r < 6) c = [110, 114, 128];
+      else if (r < 13) c = [190, 196, 210];                   // clear plastic ring
+      else if (r < 14.3) c = [140, 144, 158];
+      // the light falls from one side and stays there while the disc turns under it
+      const a = Math.atan2(y, x) * 2 + 1.7, sh = Math.pow(Math.max(0, Math.cos(a)), 10) * (c ? 0.5 : 0.22);
+      for (let k = 0; k < 3; k++) { const v = c ? c[k] : p[o + k]; p[o + k] = v + (255 - v) * sh; }
+      p[o + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    [[-8, -7, '#ffd6f2'], [-9, -5, '#c9e8ff'], [-7, -9, '#fff4c4'], [7, 8, '#d6ffe0'], [8, 7, '#ffd6f2']].forEach(([x, y, c]) => { g.fillStyle = c; g.fillRect(R + x, R + y, 1, 1); });
+    if (ready) cdFrames.set(key, cv);
+    return cv;
   }
+  // stamped at a whole number of screen pixels per CD pixel where there is room, so the pixels stay even
+  function cativaDraw(g, x, y, d, hue, ts, k) {
+    const f = cativaCd(hue, Math.floor((ts || 0) / 100) % CD_STEPS);
+    g.imageSmoothingEnabled = d * k < CD * 1.5; g.imageSmoothingQuality = 'high';
+    g.drawImage(f, Math.round(x * k) / k, Math.round(y * k) / k, d, d);
+  }
+  const cativaSize = (d, k) => (d * k < CD * 1.5 ? d : Math.round(d * k / CD) * CD / k);
   function hsl2rgb(h, s1, l) { const a = s1 * Math.min(l, 1 - l), f = (n) => { const kk = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(kk - 3, 9 - kk, 1))); }; return [f(0), f(8), f(4)]; }
   function dvdSurface(doc, win) {
     const cv = doc.createElement('canvas');
-    cv.style.cssText = 'position:fixed;pointer-events:none;z-index:99;display:none';
+    cv.style.cssText = 'position:fixed;pointer-events:none;z-index:100;display:none';
     doc.body.appendChild(cv);
     const g = cv.getContext('2d');
-    let x = 30, y = 20, dx = 1, dy = 1, hue = Math.random() * 360, last = 0, flashUntil = 0, vxm = 1;
-    const corner = { n: 0, x: 0, y: 0 }; // corner hits (and which corner), read by the MIHAI wall in the same window
+    let x = 30, y = 20, dx = 1, dy = 1, hue = S.dvdStyle === 'cativa' ? 350 : Math.random() * 360, last = 0, flashUntil = 0, vxm = 1, plan = '';
+    const corner = { n: 0, x: 0, y: 0 }; // corner hits (and which corner), read by the MIHAI chicken in the same window
     return {
       cv, corner,
       draw(ts, r) {
@@ -363,47 +359,61 @@ export async function initMilkLive(webamp, api, media) {
         const k = Math.min(win.devicePixelRatio || 1, 2), W = Math.round(r.w * k), H = Math.round(r.h * k);
         cv.style.display = 'block'; cv.style.left = r.l + 'px'; cv.style.top = r.t + 'px'; cv.style.width = r.w + 'px'; cv.style.height = r.h + 'px';
         if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-        const disc = S.dvdStyle === 'cativa', lw = disc ? dvdWidth(r.w) * 0.85 : dvdWidth(r.w), lh = disc ? lw : lw * 0.52, sp = r.w * 0.13;
+        const disc = S.dvdStyle === 'cativa', lw = disc ? cativaSize(Math.min(dvdWidth(r.w), r.h * 0.5), k) : dvdWidth(r.w), lh = disc ? lw : lw * 0.52, sp = r.w * 0.13;
         const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
         x += dx * sp * vxm * dt; y += dy * sp * 0.78 * dt;
         let hx = false, hy = false;
         if (x <= 0) { x = 0; dx = 1; hx = true; } else if (x + lw >= r.w) { x = r.w - lw; dx = -1; hx = true; }
         if (y <= 0) { y = 0; dy = 1; hy = true; } else if (y + lh >= r.h) { y = r.h - lh; dy = -1; hy = true; }
         if (hx || hy) { hue = (hue + 50 + Math.random() * 200) % 360; }
-        // a corner: both walls in the same frame; in the MIHAI set also one wall with the other one within 2% of the corner
-        const near = S.category === 'mihai' && ts > flashUntil &&  ((hx && (y < r.h * 0.02 || y + lh > r.h * 0.98)) || (hy && (x < r.w * 0.02 || x + lw > r.w * 0.98)));
+        // a corner: both walls in the same frame; for the CD and with a MIHAI chicken also one wall within 2% of the corner
+        const aim = S.mihai || disc, near = aim && ts > flashUntil && ((hx && (y < r.h * 0.02 || y + lh > r.h * 0.98)) || (hy && (x < r.w * 0.02 || x + lw > r.w * 0.98)));
         if ((hx && hy) || near) { flashUntil = ts + 900; corner.n++; corner.x = x + lw / 2 > r.w / 2 ? 1 : 0; corner.y = y + lh / 2 > r.h / 2 ? 0 : 1; }
-        // MIHAI set: after a wall, steer the next stretch (by the horizontal speed only) so the logo reaches a corner within a few bounces
-        if (S.category !== 'mihai') vxm = 1;
-        else if ((hx || hy) && Math.random() < 0.6) {
-          const maxX = r.w - lw, maxY = r.h - lh, vy = sp * 0.78;
-          if (maxX > 10 && maxY > 10) {
-            const tx0 = dx > 0 ? maxX - x : x, ty0 = dy > 0 ? maxY - y : y;
-            let best = 0;
-            for (let m = 0; m <= 2; m++) for (let n = 0; n <= 2; n++) { const T = (ty0 + m * maxY) / vy, v = (tx0 + n * maxX) / Math.max(T, 0.05) / sp; if (v > 0.7 && v < 1.5 && (!best || Math.abs(v - 1) < Math.abs(best - 1))) best = v; }
-            if (best) vxm = best;
-          }
+        // CD, or the MIHAI chickens: at the start and after every corner, plan the way to a next corner, one to three crossings away, by the
+        // horizontal speed only, and keep to it until it gets there; a resized window starts a new plan
+        const size = r.w + 'x' + r.h + 'x' + lw;
+        if (!aim) { vxm = 1; plan = ''; }
+        else if (plan !== size || flashUntil === ts + 900) {
+          const maxX = r.w - lw, maxY = r.h - lh, vy = sp * 0.78, ways = [];
+          const tx0 = dx > 0 ? maxX - x : x, ty0 = dy > 0 ? maxY - y : y;
+          for (let m = 0; m <= 2; m++) for (let n = 0; n <= 4; n++) { const T = (ty0 + m * maxY) / vy, v = (tx0 + n * maxX) / T / sp; if (T > 2.5 && v > 0.65 && v < 1.6) ways.push(v); }
+          plan = size; vxm = ways.length ? ways[Math.floor(Math.random() * ways.length)] : 1;
         }
         g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, r.w, r.h);
         const spr = disc ? null : dvdSprite(S.dvdStyle, Math.round(hue), lw, lh, k);
         if (ts < flashUntil) { g.shadowColor = '#fff'; g.shadowBlur = lw * 0.35 * ((flashUntil - ts) / 900); }
         else { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = S.dvdStyle === 'pixel' ? 0 : lw * 0.05; }
         g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
-        if (disc) cativaDisc(g, x, y, lw, Math.round(hue), ts); else g.drawImage(spr, Math.round(x), Math.round(y), lw, lh);
+        if (disc) cativaDraw(g, x, y, lw, Math.round(hue), ts, k); else g.drawImage(spr, Math.round(x), Math.round(y), lw, lh);
         g.shadowBlur = 0;
       },
       hide() { cv.style.display = 'none'; last = 0; },
       remove() { cv.remove(); },
     };
   }
+  // ----- MIHAI: a chicken on top of the visuals, under the logo -----
+  let mihaiIn = null;
+  function setMihai(on) {
+    save(on ? { mihai: true, dvd: true, dvdStyle: 'cativa' } : { mihai: false }); // the corner colours need the logo; his CD comes with it
+    api.milkSet(S).catch(() => {}); flash(on ? 'MIHAI ON' : 'MIHAI OFF'); paint();
+  }
+  function mihaiNext() { if (mihaiIn) mihaiIn.next(); if (out && out.mihai) out.mihai.next(); }
   let dvdIn = null;
+  const milkRect = () => { // where Webamp draws Milkdrop in the player window
+    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
+    return b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null;
+  };
   function dvdInTick(ts) {
     requestAnimationFrame(dvdInTick);
+    const mOn = S.mihai && mihai.length && milkOpen();
+    if (!mOn && mihaiIn) { mihaiIn.remove(); mihaiIn = null; }
+    if (mOn && !mihaiIn) mihaiIn = mihaiSurface(document, api.log, mihai.map((m) => m.url));
+    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), audioNow(ts), null);
     if (!S.dvd || !milkOpen()) { if (dvdIn) dvdIn.hide(); return; }
     if (!dvdIn) dvdIn = dvdSurface(document, window);
-    // Webamp's Milkdrop window has no id of its own: it is the big canvas inside Webamp that is not part of the player
-    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
-    dvdIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null);
+    const r = milkRect();
+    dvdIn.draw(ts, r);
+    if (mihaiIn) mihaiIn.draw(ts, r, audioNow(ts), dvdIn.corner);
   }
   requestAnimationFrame(dvdInTick);
 
@@ -547,9 +557,11 @@ export async function initMilkLive(webamp, api, media) {
       if (!out.tickAt || ts - out.tickAt > 250) { out.tickAt = ts; if (Date.now() - lastTick > 400) clockTick(false, 'out'); }
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
-      if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality, out.dvd && out.dvd.corner); }
+      if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
+      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), out.dvd && out.dvd.corner); }
+      else if (out.mihai) { out.mihai.remove(); out.mihai = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
       try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
     };
@@ -605,10 +617,11 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop), at most 1.5 s late. OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
-    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades. MIHAI: the three chickens together in front of their wall, which moves with the music and changes colour when the DVD logo hits a corner.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)', mihai: 'MIHAI' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus', 'mihai'], S.category, d)) },
+    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
+    { k: 'mihai', label: 'MIHAI', tip: 'The chickens on top of any look: one at a time, then all three together. They change with every new look. When the logo hits a corner, the picture behind changes colour.', get: () => onOff(S.mihai), step: () => setMihai(!S.mihai) },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
-    { k: 'dvdStyle', label: ' LOGO LOOK', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal), VHS TAPE (colour ghosts and scanlines) or CATIVA DISC (the CÂTIVA MIHAI sticker on a spinning disc).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); } },
+    { k: 'dvdStyle', label: ' LOGO LOOK', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal), VHS TAPE (colour ghosts and scanlines) or CATIVA CD (a spinning CD with CÂTIVA MIHAI on it).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); } },
     { k: 'dvdSize', label: ' LOGO SCALE', tip: 'How big the DVD logo is: TINY, SMALL, MEDIUM, LARGE or HUGE.', get: () => String(S.dvdSize || 'medium').toUpperCase(), step: (d) => { save({ dvdSize: stepOf(DVD_SIZE_KEYS, S.dvdSize, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO ' + S.dvdSize.toUpperCase()); } },
     { k: 'pool', label: 'USE', tip: 'All looks, or only the ones you marked LOVE.', get: () => (S.pool === 'loved' ? 'ONLY MY FAVOURITES (' + S.loved.length + ')' : 'ALL LOOKS' + (S.banned.length ? ' (' + S.banned.length + ' HIDDEN)' : '')), step: () => save({ pool: S.pool === 'loved' ? 'all' : 'loved' }) },
     { k: 'fps', label: 'FRAME RATE', tip: '60 is smoothest. 30 is easier on a weak laptop.', get: () => S.fps + ' PER SECOND', step: () => { save({ fps: S.fps === 60 ? 30 : 60 }); applyPerf(); } },
@@ -726,7 +739,7 @@ export async function initMilkLive(webamp, api, media) {
       const g = logoPrev.getContext('2d'), hue = Math.round(Date.now() / 40) % 360, lw = 44 * Math.max(0.6, Math.min(1, dvdWidth(275) / 100));
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 96, 40); g.setTransform(2, 0, 0, 2, 0, 0);
       g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
-      if (S.dvdStyle === 'cativa') { const dd = 19; cativaDisc(g, (48 - dd) / 2, 0.5, dd, hue, Date.now()); } else g.drawImage(dvdSprite(S.dvdStyle, hue, lw, lw * 0.52, 2), (48 - lw) / 2, (20 - lw * 0.52) / 2, lw, lw * 0.52);
+      if (S.dvdStyle === 'cativa') { const dd = 19; cativaDraw(g, (48 - dd) / 2, 0.5, dd, 350, Date.now(), 2); } else g.drawImage(dvdSprite(S.dvdStyle, hue, lw, lw * 0.52, 2), (48 - lw) / 2, (20 - lw * 0.52) / 2, lw, lw * 0.52);
     }
     setText(extra.state, flashText && Date.now() < flashUntil ? flashText : stateLine());
     setText(extra.now, clip('NOW: ' + (plain(nameOf(cur)) || '...'), 52));
@@ -763,8 +776,9 @@ export async function initMilkLive(webamp, api, media) {
     else if (c === 'cat:rave') setCategory('rave');
     else if (c === 'cat:xpplus') setCategory('xpplus');
     else if (c === 'cat:raveplus') setCategory('raveplus');
-    else if (c === 'cat:mihai') setCategory('mihai');
     else if (c === 'dvd') setDvd(!S.dvd);
+    else if (c === 'mihai') setMihai(!S.mihai);
+    else if (c === 'mihai:next') mihaiNext();
     else if (typeof c === 'string' && c.startsWith('dvdStyle:') && DVD_STYLES.includes(c.slice(9))) { save({ dvdStyle: c.slice(9), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); paint(); }
     else if (typeof c === 'string' && c.startsWith('dvdSize:') && DVD_SIZES[c.slice(8)]) { save({ dvdSize: c.slice(8), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO ' + S.dvdSize.toUpperCase()); paint(); }
     else if (c === 'black') toggleBlack();

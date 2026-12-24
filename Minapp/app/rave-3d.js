@@ -1,4 +1,3 @@
-import { WALL } from './mihai-wall.js';
 // Live 3D scenes for the RAVE look set: real-time ray-marched fly-throughs (an alien terrain with planets, a neon
 // corridor, a circuit-board city) drawn with WebGL, plus the VJ video loops from the loops folder. Written for Minapp
 // (no outside code). Each scene reads B (bass 0..1), L (level) and K (a kick that flashes to 1 and fades).
@@ -45,24 +44,6 @@ if(p.y>.01){vec3 q=abs(fract(p)-.5);float edge=smoothstep(.02,0.,.36-max(q.x,q.z
 col=mix(col,vec3(.05,0.,.08),1.-exp(-d*.08));gl_FragColor=vec4(col,1);}`],
 ];
 
-// The MIHAI wall: Mihai's own corrugated wall (a grey picture), coloured live. Its ribs light up like an equaliser, the three
-// stretches behind the chickens have related colours, and a corner hit (HIT seconds ago at C) washes a new colour (HB) over the old (HA).
-const WALL_FS = `uniform sampler2D W;uniform float S[16];uniform float HA,HB,HIT;uniform vec2 C;
-vec3 hsv(float h,float s,float v){return v*mix(vec3(1.),clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.),s);}
-float lev(float x){float f=clamp(x,0.,1.)*15.;float r=0.;for(int i=0;i<16;i++)r+=S[i]*max(0.,1.-abs(f-float(i)));return r;}
-void main(){vec2 u=gl_FragCoord.xy/R;float as=R.x/R.y;
-float tx=u.x*as/.675*.62;tx=abs(mod(tx+1.,2.)-1.);
-float w=texture2D(W,vec2(tx,u.y*.96+.02+.01*sin(T*.5+u.x*4.))).r;w=clamp((w-.56)*2.1+.5,.05,1.);
-float d=length((u-C)*vec2(as,1.)),fr=HIT*2.2-d;float on=smoothstep(0.,.12,fr);
-float zone=(smoothstep(.28,.38,u.x)+smoothstep(.62,.72,u.x))*.07;
-float h=mix(HA,HB,on)+zone+.02*sin(T*.3);if(abs(HA-HB)>.001&&on>0.&&on<1.)h=on<.5?HA+zone:HB+zone;
-float n=36.*as/1.78;float id=(floor(u.x*n)+.5)/n;float l=lev(abs(id-.5)*2.);
-float bar=smoothstep(.02,-.02,u.y-l*.9);float top=smoothstep(.03,0.,abs(u.y-l*.9))*step(.04,l);
-vec3 c=hsv(h,.72,w*(.42+.2*B));
-c+=hsv(h+.07,.62,w*w)*bar*(.55+.35*B);c+=hsv(h+.14,.35,1.)*top*.28*w;
-c*=1.+K*.35;c+=vec3(1.)*exp(-abs(fr)*9.)*exp(-HIT*1.2)*.8;c+=hsv(HB,.4,1.)*.35*exp(-HIT*4.);
-c*=1.-.35*pow(length(u-.5)*1.25,2.);gl_FragColor=vec4(c,1.);}`;
-
 // One drawing layer laid over the Milkdrop picture, in the player window or in the output window.
 // show({kind:'scene', i}) | show({kind:'video', url}) | show(null) to hide; draw(ts, rect, audio) every frame.
 export function layerSurface(doc, win, log, onFail, blendSec) {
@@ -76,79 +57,6 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
     v.addEventListener('error', () => { if (!v.getAttribute('src')) return; if (log) log('loop cannot play: ' + v.src); if (onFail && item && item.kind === 'video' && item.url === v.src) onFail(item); });
   }
   doc.body.appendChild(cv); vids.forEach((v) => doc.body.appendChild(v));
-  // ----- MIHAI look: the three cut-out chickens side by side (see-through clips) in front of the painted wall from the same clips -----
-  const tri = { cv: doc.createElement('canvas'), vids: [0, 1, 2].map(() => doc.createElement('video')), on: false, gl: null, prog: null, tex: false };
-  tri.cv.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;background:#000';
-  doc.body.appendChild(tri.cv);
-  for (const v of tri.vids) {
-    v.style.cssText = 'position:fixed;pointer-events:none;z-index:98;display:none;object-fit:contain;object-position:50% 100%;background:transparent;transform-origin:50% 100%';
-    v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
-    v.addEventListener('error', () => { if (v.getAttribute('src') && log) log('mihai clip cannot play: ' + v.src); });
-    doc.body.appendChild(v);
-  }
-  let hueA = 0.38, hueB = 0.38, tintN = null, tintAt = -1e9, hitX = 0, hitY = 0, triT = 0, triLast = 0;
-  const bars = new Float32Array(16);
-  function triShow(urls) {
-    tri.on = !!urls;
-    tri.vids.forEach((v, i) => {
-      if (urls && urls[i]) { if (v.getAttribute('src') !== urls[i]) v.src = urls[i]; v.play().catch((e) => log && log('mihai clip failed: ' + e.message)); }
-      else { try { v.pause(); } catch {} v.removeAttribute('src'); try { v.load(); } catch {} v.style.display = 'none'; }
-    });
-    if (!urls) tri.cv.style.display = 'none';
-  }
-  function triGl() {
-    const g = tri.gl = tri.cv.getContext('webgl', { antialias: false, alpha: false });
-    if (!g) { if (log) log('mihai wall: no WebGL'); return; }
-    const p = g.createProgram();
-    for (const [t, src] of [[g.VERTEX_SHADER, VS], [g.FRAGMENT_SHADER, HEAD + WALL_FS]]) {
-      const sh = g.createShader(t); g.shaderSource(sh, src); g.compileShader(sh);
-      if (!g.getShaderParameter(sh, g.COMPILE_STATUS) && log) log('mihai wall failed: ' + g.getShaderInfoLog(sh));
-      g.attachShader(p, sh);
-    }
-    g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) return;
-    tri.prog = p; g.useProgram(p);
-    g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
-    const loc = g.getAttribLocation(p, 'p'); g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
-    tri.u = {}; for (const n of ['R', 'T', 'B', 'L', 'K', 'S', 'HA', 'HB', 'HIT', 'C']) tri.u[n] = g.getUniformLocation(p, n);
-    const im = new Image();
-    im.onload = () => {
-      g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
-      g.texImage2D(g.TEXTURE_2D, 0, g.LUMINANCE, g.LUMINANCE, g.UNSIGNED_BYTE, im);
-      for (const w of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T]) g.texParameteri(g.TEXTURE_2D, w, g.CLAMP_TO_EDGE);
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR); tri.tex = true;
-    };
-    im.src = WALL;
-  }
-  function triDraw(ts, r, a, scale, corner) {
-    const dt = triLast ? Math.min(0.1, (ts - triLast) / 1000) : 0; triLast = ts; triT += dt;
-    // the logo hit a corner: a new wall colour, clearly different from the last one, washes in from that corner
-    const n = corner ? corner.n : 0;
-    if (tintN === null) tintN = n;
-    if (n !== tintN) { tintN = n; tintAt = ts; hitX = corner.x; hitY = corner.y; hueA = hueB; hueB = (hueB + 0.25 + Math.random() * 0.5) % 1; }
-    const hit = (ts - tintAt) / 1000, flash = Math.max(0, 1 - hit / 0.7);
-    if (!tri.gl) triGl();
-    tri.cv.style.display = 'block'; place(tri.cv, r);
-    if (tri.prog && tri.tex) {
-      const g = tri.gl, u = tri.u, W = Math.max(64, Math.round(r.w * scale)), H = Math.max(36, Math.round(r.h * scale));
-      if (tri.cv.width !== W || tri.cv.height !== H) { tri.cv.width = W; tri.cv.height = H; }
-      const S = a.S; for (let i = 0; i < 16; i++) { const v = S ? S[i] : a.B; bars[i] = Math.max(v, bars[i] - dt * 1.6); } // quick up, slow down
-      g.viewport(0, 0, W, H);
-      g.uniform2f(u.R, W, H); g.uniform1f(u.T, triT); g.uniform1f(u.B, a.B); g.uniform1f(u.L, a.L); g.uniform1f(u.K, a.K);
-      g.uniform1fv(u.S, bars); g.uniform1f(u.HA, hueA); g.uniform1f(u.HB, hueB); g.uniform1f(u.HIT, Math.min(hit, 10)); g.uniform2f(u.C, hitX, hitY);
-      g.drawArrays(g.TRIANGLES, 0, 3);
-    }
-    // the chickens keep their own colours; each one bobs to its own part of the sound (bass, middle, highs)
-    const cw = Math.min(r.w / 3, r.h * 0.56), x0 = r.l + (r.w - cw * 3) / 2;
-    const own = [a.K, (bars[6] + bars[7]) / 2, (bars[11] + bars[12]) / 2];
-    tri.vids.forEach((v, i) => {
-      if (!v.getAttribute('src')) return;
-      v.style.display = 'block';
-      place(v, { l: x0 + cw * i, t: r.t + r.h * 0.05, w: cw, h: r.h * 0.92 });
-      const q = Math.min(1, own[i] * 0.7 + a.K * 0.3);
-      v.style.transform = `scale(${(1 - q * 0.012).toFixed(4)},${(1 + q * 0.035).toFixed(4)})`;
-      v.style.filter = flash > 0 ? `brightness(${(1 + flash * 0.5).toFixed(2)})` : '';
-    });
-  }
   let gl = null, buf = null, progs = {}, item = null, t0 = 0, front = 0, fadeFrom = 0, hueDrift = 0, rect = null;
   const fade = () => Math.max(0.05, typeof blendSec === 'function' ? blendSec() : 2);
   const setFade = (el, on) => { el.style.transition = `opacity ${fade()}s ease-in-out`; el.style.opacity = on ? '1' : '0'; };
@@ -213,8 +121,6 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
   return {
     show(it) {
       const was = item; item = it; t0 = 0;
-      if (it && it.kind === 'trio') { vids.forEach((v) => { if (v.style.display !== 'none') stopVid(v); }); setFade(cv, false); triShow(it.urls); return; }
-      if (tri.on) triShow(null);
       if (it && it.kind === 'video') {
         // load into the hidden player, start it, then cross-fade once it has a picture
         const nv = vids[1 - front], ov = vids[front];
@@ -240,10 +146,9 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
       }
     },
     showing: () => item,
-    draw(ts, r, a, scale, corner) {
-      if (!r || r.w < 20 || r.h < 20) { cv.style.display = 'none'; vids.forEach((v) => { v.style.display = 'none'; }); if (tri.on) { tri.cv.style.display = 'none'; tri.vids.forEach((v) => { v.style.display = 'none'; }); } return; }
+    draw(ts, r, a, scale) {
+      if (!r || r.w < 20 || r.h < 20) { cv.style.display = 'none'; vids.forEach((v) => { v.style.display = 'none'; }); return; }
       rect = r;
-      if (tri.on) { triDraw(ts, r, a, scale, corner); return; }
       if ((!item || item.kind !== 'scene') && getComputedStyle(cv).opacity === '0') cv.style.display = 'none';
       // the reactive part for clips: a punch of light and a small zoom on every kick, colour pushed with the bass,
       // a slow colour drift, and a red/cyan split on hard kicks
@@ -273,6 +178,6 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
       gl.uniform1f(gl.getUniformLocation(p, 'B'), a.B); gl.uniform1f(gl.getUniformLocation(p, 'L'), a.L); gl.uniform1f(gl.getUniformLocation(p, 'K'), a.K);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    remove() { tri.vids.forEach((v) => { try { v.pause(); } catch {} v.remove(); }); tri.cv.remove(); vids.forEach((v) => { try { v.pause(); } catch {} v.remove(); }); cv.remove(); },
+    remove() { vids.forEach((v) => { try { v.pause(); } catch {} v.remove(); }); cv.remove(); },
   };
 }
