@@ -71,10 +71,10 @@ export async function initMilkLive(webamp, api, media) {
   // RAVE also holds looks that are not Milkdrop presets: live 3D scenes and VJ video loops (a folder of clips). They are
   // numbered from X0 up so they can share the same history, favourites and cycling as the presets.
   const X0 = 100000;
-  let loops = [];
-  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name })));
+  let loops = [], mihai = [];
+  const extras = () => SCENES.map((sc, i) => ({ kind: 'scene', i, name: '3D: ' + sc[0] })).concat(loops.map((l) => ({ kind: 'video', url: l.url, name: 'LOOP: ' + l.name }))).concat(mihai.map((l) => ({ kind: 'video', fit: true, url: l.url, name: 'MIHAI: ' + l.name })));
   const extraOf = (i) => (i >= X0 ? extras()[i - X0] : null);
-  async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } }
+  async function readLoops() { try { loops = (await api.milkLoops()) || []; } catch { loops = []; } try { mihai = (await api.milkMihai()) || []; } catch { mihai = []; } }
   const loopsReady = readLoops();
   const nameOf = (i) => (i >= X0 ? (extraOf(i) || {}).name || '' : presets()[i] ? presets()[i].name : '');
   async function jsonOf(i) {
@@ -101,7 +101,8 @@ export async function initMilkLive(webamp, api, media) {
     }
     if (add.length) store.dispatch({ type: 'GOT_BUTTERCHURN_PRESETS', presets: add });
   }
-  const inCat = (i) => (S.category === 'raveplus' ? (loops.length ? i >= X0 && (extraOf(i) || {}).kind === 'video' : i >= X0) : i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true);
+  const isMihai = (i) => i >= X0 && !!(extraOf(i) || {}).fit;
+  const inCat = (i) => S.category === 'mihai' ? (mihai.length ? isMihai(i) : i < X0) : isMihai(i) ? false : (S.category === 'raveplus' ? (loops.length ? i >= X0 && (extraOf(i) || {}).kind === 'video' : i >= X0) : i >= X0 ? S.category !== 'xp' : S.category === 'xpplus' ? true : S.category === 'rave' && raveIdx.size ? raveIdx.has(i) : xpIdx ? xpIdx.has(i) : true));
   const loved = () => new Set(S.loved), banned = () => new Set(S.banned);
   function pool() {
     const all = presets().map((p, i) => i).concat(extras().map((x, k) => X0 + k)).filter(inCat), b = banned(), l = loved();
@@ -176,10 +177,10 @@ export async function initMilkLive(webamp, api, media) {
     if (c != null && inCat(c)) { cur = c; lastIdx = c; } else next(true);
   }, 400);
   function setCategory(c) {
-    if (!['xp', 'rave', 'xpplus', 'raveplus'].includes(c)) return;
-    save({ category: c });
+    if (!['xp', 'rave', 'xpplus', 'raveplus', 'mihai'].includes(c)) return;
+    save(c === 'mihai' ? { category: c, dvd: true } : { category: c }); // the MIHAI set is built around the bouncing logo
     api.milkSet(S).catch(() => {});
-    flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)' }[c] || 'WINDOWS XP LOOKS');
+    flash({ rave: 'RAVE LOOKS', xpplus: 'XP+ LOOKS', raveplus: 'RAVE+ (YOUR VJ CLIPS)', mihai: 'MIHAI' }[c] || 'WINDOWS XP LOOKS');
     next(false); // always show a look from the new set straight away, so the switch can be seen
     if (c !== 'xp') readLoops().then(() => { if (cur == null || !inCat(cur)) next(false); });
     paint();
@@ -222,7 +223,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!layerIn && !layerItem) return;
     if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed, () => S.blendSec || 1.5); layerIn.show(layerItem); }
     const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
-    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
+    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75, corner);
   }
   requestAnimationFrame(layerInTick);
 
@@ -301,12 +302,14 @@ export async function initMilkLive(webamp, api, media) {
     return cv;
   }
   function hsl2rgb(h, s1, l) { const a = s1 * Math.min(l, 1 - l), f = (n) => { const kk = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(kk - 3, 9 - kk, 1))); }; return [f(0), f(8), f(4)]; }
+  // a corner hit by the logo (in the player window or on the output screen): the MIHAI backgrounds take the logo's new colour
+  const corner = { n: 0, at: 0, hue: 0 };
   function dvdSurface(doc, win) {
     const cv = doc.createElement('canvas');
     cv.style.cssText = 'position:fixed;pointer-events:none;z-index:99;display:none';
     doc.body.appendChild(cv);
     const g = cv.getContext('2d');
-    let x = 30, y = 20, dx = 1, dy = 1, hue = Math.random() * 360, last = 0, flashUntil = 0;
+    let x = 30, y = 20, dx = 1, dy = 1, hue = Math.random() * 360, last = 0, flashUntil = 0, vxm = 1;
     return {
       cv,
       draw(ts, r) {
@@ -316,12 +319,24 @@ export async function initMilkLive(webamp, api, media) {
         if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
         const lw = dvdWidth(r.w), lh = lw * 0.52, sp = r.w * 0.13;
         const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
-        x += dx * sp * dt; y += dy * sp * 0.78 * dt;
+        x += dx * sp * vxm * dt; y += dy * sp * 0.78 * dt;
         let hx = false, hy = false;
         if (x <= 0) { x = 0; dx = 1; hx = true; } else if (x + lw >= r.w) { x = r.w - lw; dx = -1; hx = true; }
         if (y <= 0) { y = 0; dy = 1; hy = true; } else if (y + lh >= r.h) { y = r.h - lh; dy = -1; hy = true; }
         if (hx || hy) { hue = (hue + 50 + Math.random() * 200) % 360; }
-        if (hx && hy) flashUntil = ts + 900;
+        // a corner: both walls in the same frame, or one wall with the other one within 2% of the corner
+        const near = (hx && (y < r.h * 0.02 || y + lh > r.h * 0.98)) || (hy && (x < r.w * 0.02 || x + lw > r.w * 0.98));
+        if ((hx && hy) || near) { flashUntil = ts + 900; corner.n++; corner.at = ts; corner.hue = hue; }
+        // MIHAI set: after a wall, steer the next stretch (by the horizontal speed only) so the logo reaches a corner within a few bounces
+        if ((hx || hy) && S.category === 'mihai' && Math.random() < 0.6) {
+          const maxX = r.w - lw, maxY = r.h - lh, vy = sp * 0.78;
+          if (maxX > 10 && maxY > 10) {
+            const tx0 = dx > 0 ? maxX - x : x, ty0 = dy > 0 ? maxY - y : y;
+            let best = 0;
+            for (let m = 0; m <= 2; m++) for (let n = 0; n <= 2; n++) { const T = (ty0 + m * maxY) / vy, v = (tx0 + n * maxX) / Math.max(T, 0.05) / sp; if (v > 0.7 && v < 1.5 && (!best || Math.abs(v - 1) < Math.abs(best - 1))) best = v; }
+            if (best) vxm = best;
+          }
+        }
         g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, r.w, r.h);
         const spr = dvdSprite(S.dvdStyle, Math.round(hue), lw, lh, k);
         if (ts < flashUntil) { g.shadowColor = '#fff'; g.shadowBlur = lw * 0.35 * ((flashUntil - ts) / 900); }
@@ -485,7 +500,7 @@ export async function initMilkLive(webamp, api, media) {
       if (!out.tickAt || ts - out.tickAt > 250) { out.tickAt = ts; if (Date.now() - lastTick > 400) clockTick(false, 'out'); }
       out.last = ts;
       if (++out.frames % 30 === 0) fitOut(); // the window settles to its screen (and full screen) after it opens
-      if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
+      if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality, corner); }
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
@@ -543,7 +558,7 @@ export async function initMilkLive(webamp, api, media) {
     { k: 'order', label: 'ORDER', tip: 'Random, or one after the other in the list.', get: () => (S.order === 'order' ? 'IN ORDER' : 'RANDOM'), step: () => save({ order: S.order === 'order' ? 'random' : 'order' }) },
     { k: 'blend', label: 'BLEND', tip: 'How long one look melts into the next. 0 is a hard cut.', get: () => (S.blendSec ? S.blendSec + ' SECONDS' : 'HARD CUT'), step: (d) => save({ blendSec: stepOf(BLENDS, S.blendSec, d) }) },
     { k: 'cut', label: 'CHANGE ON A BEAT', tip: 'ON: after the set time, the look changes on the next strong beat with a hard cut (like a DJ drop), at most 1.5 s late. OFF: by the clock, with a blend.', get: () => onOff(S.hardCut), step: () => save({ hardCut: !S.hardCut }) },
-    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus'], S.category, d)) },
+    { k: 'category', label: 'LOOK SET', tip: 'WINDOWS XP: the classic Milkdrop looks. RAVE: tunnels, lasers, strobes and neon for a club night. XP+: both together. RAVE+: your VJ video clips, with beat effects and cross-fades. MIHAI: the three dream clips, their backgrounds dance to the music and change colour when the DVD logo hits a corner.', get: () => ({ rave: 'RAVE', xpplus: 'XP+', raveplus: 'RAVE+ (VJ CLIPS)', mihai: 'MIHAI' }[S.category] || 'WINDOWS XP'), step: (d) => setCategory(stepOf(['xp', 'xpplus', 'rave', 'raveplus', 'mihai'], S.category, d)) },
     { k: 'loops', label: 'VJ LOOPS', show: () => S.category !== 'xp', tip: 'Video clips (mp4, mov, webm) in the loops folder join the RAVE looks. Click to open the folder, drop clips in, then click again to reload.', get: () => (loops.length ? loops.length + ' CLIPS (OPEN FOLDER)' : 'NONE (OPEN FOLDER)'), step: () => { api.milkLoopsOpen(); readLoops().then(paint); } },
     { k: 'dvd', label: 'DVD LOGO', tip: 'A DVD logo bouncing around on top of the visuals (new colour at every bounce), also on the output screen.', get: () => onOff(S.dvd), step: () => setDvd(!S.dvd) },
     { k: 'dvdStyle', label: ' LOGO LOOK', tip: 'How the DVD logo looks: PIXEL, CLASSIC, NEON (glowing outline), CHROME (metal) or VHS TAPE (colour ghosts and scanlines).', get: () => DVD_NAMES[S.dvdStyle] || 'PIXEL', step: (d) => { save({ dvdStyle: stepOf(DVD_STYLES, S.dvdStyle, d), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); } },
@@ -701,6 +716,7 @@ export async function initMilkLive(webamp, api, media) {
     else if (c === 'cat:rave') setCategory('rave');
     else if (c === 'cat:xpplus') setCategory('xpplus');
     else if (c === 'cat:raveplus') setCategory('raveplus');
+    else if (c === 'cat:mihai') setCategory('mihai');
     else if (c === 'dvd') setDvd(!S.dvd);
     else if (typeof c === 'string' && c.startsWith('dvdStyle:') && DVD_STYLES.includes(c.slice(9))) { save({ dvdStyle: c.slice(9), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO: ' + DVD_NAMES[S.dvdStyle]); paint(); }
     else if (typeof c === 'string' && c.startsWith('dvdSize:') && DVD_SIZES[c.slice(8)]) { save({ dvdSize: c.slice(8), dvd: true }); api.milkSet(S).catch(() => {}); flash('DVD LOGO ' + S.dvdSize.toUpperCase()); paint(); }

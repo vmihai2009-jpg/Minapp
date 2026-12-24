@@ -1,5 +1,9 @@
 # What's new in Minapp
 
+## 1.9.97
+- New MIHAI look set in the Milkdrop menu (Looks > Mihai). It plays your three Dream clips, each shown whole with a blurred copy of itself filling the frame behind it.
+- That background dances to the music (pulses on kicks and bass) and changes colour, with a flash, every time the DVD logo hits a corner. The logo is switched on with this set and steers towards the corners, so it happens every few bounces.
+
 ## 1.9.96
 - Copying a YouTube playlist to Spotify is much more accurate. Minapp now compares every word of the video's title and its channel with what Spotify offers, whatever way the uploader wrote it: "Artist - Song", "Song | Artist", Artist "Song", or only the song's name.
 - When Spotify says it is busy, Minapp waits and goes on instead of counting the song as not found. If Spotify's daily limit is reached, it keeps what it found and tells you.

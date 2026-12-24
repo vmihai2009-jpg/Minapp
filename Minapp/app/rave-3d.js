@@ -56,8 +56,17 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
     v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
     v.addEventListener('error', () => { if (!v.getAttribute('src')) return; if (log) log('loop cannot play: ' + v.src); if (onFail && item && item.kind === 'video' && item.url === v.src) onFail(item); });
   }
-  doc.body.appendChild(cv); vids.forEach((v) => doc.body.appendChild(v));
+  // MIHAI clips (item.fit) are portrait: the clip sits whole in the middle and a blurred copy of it fills the frame behind it.
+  // That copy is the "background": it dances to the music and changes colour when the DVD logo hits a corner.
+  const bgs = vids.map(() => {
+    const b = doc.createElement('video');
+    b.style.cssText = 'position:fixed;pointer-events:none;z-index:97;display:none;opacity:0;object-fit:cover;background:#000;transform-origin:50% 50%';
+    b.muted = true; b.loop = true; b.playsInline = true; b.preload = 'auto';
+    return b;
+  });
+  doc.body.appendChild(cv); bgs.forEach((b) => doc.body.appendChild(b)); vids.forEach((v) => doc.body.appendChild(v));
   let gl = null, buf = null, progs = {}, item = null, t0 = 0, front = 0, fadeFrom = 0, hueDrift = 0, rect = null;
+  let tintHue = 0, tintTo = 0, tintN = 0, tintAt = -1e9, tintLast = 0;
   const fade = () => Math.max(0.05, typeof blendSec === 'function' ? blendSec() : 2);
   const setFade = (el, on) => { el.style.transition = `opacity ${fade()}s ease-in-out`; el.style.opacity = on ? '1' : '0'; };
   function prog(i) {
@@ -117,7 +126,12 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
     }
     return kind;
   }
-  function stopVid(v, keepFade) { if (!keepFade) setFade(v, false); else v.style.opacity = '0'; setTimeout(() => { if (v.style.opacity === '0') { try { v.pause(); } catch {} v.style.display = 'none'; v.removeAttribute('src'); try { v.load(); } catch {} } }, fade() * 1000 + 100); }
+  function stopBg(v, now) {
+    const b = bgs[vids.indexOf(v)]; if (!b || b.style.display === 'none') return;
+    if (now) b.style.opacity = '0'; else setFade(b, false);
+    setTimeout(() => { if (b.style.opacity === '0') { try { b.pause(); } catch {} b.style.display = 'none'; b.removeAttribute('src'); try { b.load(); } catch {} } }, fade() * 1000 + 100);
+  }
+  function stopVid(v, keepFade) { stopBg(v, keepFade); if (!keepFade) setFade(v, false); else v.style.opacity = '0'; setTimeout(() => { if (v.style.opacity === '0') { try { v.pause(); } catch {} v.style.display = 'none'; v.removeAttribute('src'); try { v.load(); } catch {} } }, fade() * 1000 + 100); }
   return {
     show(it) {
       const was = item; item = it; t0 = 0;
@@ -128,8 +142,22 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
         nv.style.display = 'block'; nv.style.opacity = '0'; nv.style.transition = 'none';
         if (rect) place(nv, rect);
         nv.src = it.url;
+        const bgOfNv = bgs[vids.indexOf(nv)];
+        if (it.fit) {
+          nv.style.objectFit = 'contain'; nv.style.background = 'transparent';
+          bgOfNv.style.display = 'block'; bgOfNv.style.opacity = '0'; bgOfNv.style.transition = 'none';
+          if (rect) place(bgOfNv, rect);
+          bgOfNv.src = it.url; try { bgOfNv.currentTime = 0; } catch {}
+          bgOfNv.play().catch(() => {});
+        } else { nv.style.objectFit = 'cover'; nv.style.background = '#000'; }
         const go = () => {
           nv.removeEventListener('playing', go); if (item !== it) return;
+          if (it.fit) { // plain cross-fade for the portrait clips (the background copy fades with it)
+            nv.style.transition = 'none'; nv.style.opacity = '0'; void nv.offsetWidth;
+            setFade(nv, true); setFade(bgOfNv, true);
+            if (was && was.kind === 'video') stopVid(ov); else if (was && was.kind === 'scene') setFade(cv, false);
+            return;
+          }
           const from = was && was.kind === 'video' ? ov : was && was.kind === 'scene' ? cv : null;
           transition(nv, from);
           if (was && was.kind === 'video') stopVid(ov, true); if (was && was.kind === 'scene') setFade(cv, false);
@@ -146,7 +174,7 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
       }
     },
     showing: () => item,
-    draw(ts, r, a, scale) {
+    draw(ts, r, a, scale, corner) {
       if (!r || r.w < 20 || r.h < 20) { cv.style.display = 'none'; vids.forEach((v) => { v.style.display = 'none'; }); return; }
       rect = r;
       if ((!item || item.kind !== 'scene') && getComputedStyle(cv).opacity === '0') cv.style.display = 'none';
@@ -157,8 +185,20 @@ export function layerSurface(doc, win, log, onFail, blendSec) {
         if (v.style.display === 'none') continue;
         place(v, r);
         const k = a.K;
-        v.style.filter = `brightness(${(1 + k * 0.6).toFixed(2)}) contrast(${(1.05 + k * 0.25).toFixed(2)}) saturate(${(1.2 + a.B * 0.6).toFixed(2)}) hue-rotate(${(hueDrift * 0.15 + k * 18).toFixed(1)}deg)` + (k > 0.6 ? ` drop-shadow(${(k * 6).toFixed(1)}px 0 0 rgba(255,0,80,.55)) drop-shadow(${(-k * 6).toFixed(1)}px 0 0 rgba(0,230,255,.55))` : '');
+        v.style.filter = `brightness(${(1 + k * 0.6).toFixed(2)}) contrast(${(1.05 + k * 0.25).toFixed(2)}) saturate(${(1.2 + a.B * 0.6).toFixed(2)}) hue-rotate(${((bgs[vids.indexOf(v)].style.display !== 'none' ? 0 : hueDrift * 0.15) + k * 18).toFixed(1)}deg)` + (k > 0.6 ? ` drop-shadow(${(k * 6).toFixed(1)}px 0 0 rgba(255,0,80,.55)) drop-shadow(${(-k * 6).toFixed(1)}px 0 0 rgba(0,230,255,.55))` : '');
         v.style.transform = `scale(${(1.02 + k * 0.05 + a.L * 0.04).toFixed(3)})`;
+        const bg = bgs[vids.indexOf(v)];
+        if (bg && bg.style.display !== 'none') {
+          // the background: colour set by the last corner hit of the logo, a flash on a hit, then pumping with the bass and kicks
+          if (corner && corner.n !== tintN) { tintN = corner.n; tintAt = ts; tintTo = tintHue + 70 + ((corner.hue * 7) % 140); }
+          const dt = tintLast ? Math.min(0.1, (ts - tintLast) / 1000) : 0; tintLast = ts;
+          tintHue += (tintTo - tintHue) * Math.min(1, dt * 5);
+          const hit = Math.max(0, 1 - (ts - tintAt) / 1200);
+          place(bg, r);
+          bg.style.filter = `blur(${(14 - a.B * 5).toFixed(1)}px) brightness(${(0.55 + a.B * 0.45 + k * 0.6 + hit * 1.1).toFixed(2)}) saturate(${(1.7 + a.B * 1.2 + hit * 2).toFixed(2)}) hue-rotate(${(tintHue + hueDrift * 0.2).toFixed(1)}deg)`;
+          bg.style.transform = `scale(${(1.3 + k * 0.12 + a.L * 0.1 + hit * 0.15).toFixed(3)})`;
+          v.style.filter += ` brightness(${(1 + hit * 0.35).toFixed(2)})`;
+        }
       }
       if (!item || item.kind !== 'scene') { if (cv.style.display !== 'none') place(cv, r); return; }
       if (!gl) {

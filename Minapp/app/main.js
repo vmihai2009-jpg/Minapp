@@ -573,6 +573,14 @@ ipcMain.handle('milk:loops', () => {
     return found.sort((a, b) => a.name.localeCompare(b.name));
   } catch (e) { log('loops list failed: ' + e.message); return []; }
 });
+// the three "Dream" clips that come with Minapp, for the MIHAI look set (app/mihai)
+ipcMain.handle('milk:mihai', () => {
+  try {
+    const { pathToFileURL } = require('url');
+    const dir = path.join(__dirname, 'mihai');
+    return fs.readdirSync(dir).filter((n) => /\.mp4$/i.test(n) && !n.startsWith('.')).sort().map((n) => ({ name: 'DREAM ' + n.replace(/^\D*|\.[^.]+$/g, ''), url: pathToFileURL(path.join(dir, n)).href }));
+  } catch (e) { log('mihai clips list failed: ' + e.message); return []; }
+});
 ipcMain.on('milk:loops-open', () => { try { fs.mkdirSync(loopsDir(), { recursive: true }); shell.openPath(loopsDir()); } catch {} });
 function pickDisplay(want) {
   const all = screen.getAllDisplays();
@@ -3257,10 +3265,11 @@ function milkMenuItems(own) {
     ...(own ? [{ label: 'Next look', click: () => milkSend('next') }, { label: 'Previous look', click: () => milkSend('prev') }, { type: 'separator' }] : []),
     { label: 'Settings…', click: () => milkSend('panel') },
     { label: 'Looks', submenu: [
-      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus'].includes(m.category), click: () => milkSend('cat:xp') },
+      { label: 'Windows XP', type: 'radio', checked: !['rave', 'xpplus', 'raveplus', 'mihai'].includes(m.category), click: () => milkSend('cat:xp') },
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
       { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
+      { label: 'Mihai (3 dream clips, DVD logo corner colours)', type: 'radio', checked: m.category === 'mihai', click: () => milkSend('cat:mihai') },
     ] },
     { label: 'DVD logo', submenu: [
     { label: 'Show the bouncing logo', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
