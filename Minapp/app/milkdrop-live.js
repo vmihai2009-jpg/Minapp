@@ -303,9 +303,10 @@ export async function initMilkLive(webamp, api, media) {
     return cv;
   }
   // ----- CATIVA CD: the same pixel CD as the album panel's (silver rim, clear centre ring, hole, glints), printed with the
-  // CÂTIVA MIHAI lettering round the ring. It turns in small steps on its own pixel grid -----
+  // CÂTIVA MIHAI lettering round the ring. It turns at one constant speed, a full turn in 4 seconds, in steps so small
+  // (1.5 degrees, one per frame) that it looks smooth -----
   const cativaArt = new Image(); cativaArt.src = CATIVA_MASK;
-  const CD = 97, CD_STEPS = 48, cdFrames = new Map();
+  const CD = 97, CD_STEPS = 240, cdFrames = new Map();
   function cativaCd(hue, step) { // one position of the disc, in one colour
     const key = hue + '|' + step; let cv = cdFrames.get(key);
     if (cv) return cv;
@@ -339,7 +340,7 @@ export async function initMilkLive(webamp, api, media) {
   }
   // stamped at a whole number of screen pixels per CD pixel where there is room, so the pixels stay even
   function cativaDraw(g, x, y, d, hue, ts, k) {
-    const f = cativaCd(hue, Math.floor((ts || 0) / 100) % CD_STEPS);
+    const f = cativaCd(hue, Math.floor((ts || 0) / 4000 * CD_STEPS) % CD_STEPS);
     g.imageSmoothingEnabled = d * k < CD * 1.5; g.imageSmoothingQuality = 'high';
     g.drawImage(f, Math.round(x * k) / k, Math.round(y * k) / k, d, d);
   }
@@ -408,12 +409,12 @@ export async function initMilkLive(webamp, api, media) {
     const mOn = S.mihai && mihai.length && milkOpen();
     if (!mOn && mihaiIn) { mihaiIn.remove(); mihaiIn = null; }
     if (mOn && !mihaiIn) mihaiIn = mihaiSurface(document, api.log, mihai.map((m) => m.url));
-    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), audioNow(ts), null);
+    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), null);
     if (!S.dvd || !milkOpen()) { if (dvdIn) dvdIn.hide(); return; }
     if (!dvdIn) dvdIn = dvdSurface(document, window);
     const r = milkRect();
     dvdIn.draw(ts, r);
-    if (mihaiIn) mihaiIn.draw(ts, r, audioNow(ts), dvdIn.corner);
+    if (mihaiIn) mihaiIn.draw(ts, r, dvdIn.corner);
   }
   requestAnimationFrame(dvdInTick);
 
@@ -560,7 +561,7 @@ export async function initMilkLive(webamp, api, media) {
       if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
-      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), out.dvd && out.dvd.corner); }
+      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, out.dvd && out.dvd.corner); }
       else if (out.mihai) { out.mihai.remove(); out.mihai = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
       try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
