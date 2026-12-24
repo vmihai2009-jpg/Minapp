@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('bridge', {
   milkThrottle: (on) => ipcRenderer.send('milk:throttle', on),
   milkMic: () => ipcRenderer.invoke('milk:mic'),
   milkLoops: () => ipcRenderer.invoke('milk:loops'),
+  milkMihai: () => ipcRenderer.invoke('milk:mihai'),
   milkLoopsOpen: () => ipcRenderer.send('milk:loops-open'),
   onMilkCmd: (cb) => ipcRenderer.on('milk:cmd', (_e, c) => cb(c)),
   onMilkdrop: (cb) => ipcRenderer.on('milkdrop:toggle', cb),

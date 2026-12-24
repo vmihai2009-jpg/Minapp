@@ -1,5 +1,10 @@
 # What's new in Minapp
 
+## 1.9.97
+- New: MENU > Milkdrop > Mihai puts Mihai's animated chickens on top of any Milkdrop look. One at a time, then all three next to each other; they change with every new look. Lines around their contours move with the music and fly off on every beat; the drawings stay as they are.
+- When the logo hits a corner, the picture behind the chickens takes a new colour, washing in from that corner.
+- New DVD logo look, Câtiva Mihai CD: a steadily spinning pixel CD like the one in the album panel, with CÂTIVA MIHAI printed round it. It bounces like the DVD logo and finds the corners more often.
+
 ## 1.9.96
 - Copying a YouTube playlist to Spotify is much more accurate. Minapp now compares every word of the video's title and its channel with what Spotify offers, whatever way the uploader wrote it: "Artist - Song", "Song | Artist", Artist "Song", or only the song's name.
 - When Spotify says it is busy, Minapp waits and goes on instead of counting the song as not found. If Spotify's daily limit is reached, it keeps what it found and tells you.
