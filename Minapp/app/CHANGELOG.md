@@ -1,8 +1,9 @@
 # What's new in Minapp
 
 ## 1.9.97
-- New MIHAI look set in the Milkdrop menu (Looks > Mihai). It plays your three Dream clips, each shown whole with a blurred copy of itself filling the frame behind it.
-- That background dances to the music (pulses on kicks and bass) and changes colour, with a flash, every time the DVD logo hits a corner. The logo is switched on with this set and steers towards the corners, so it happens every few bounces.
+- New MIHAI look in the Milkdrop menu (Looks > Mihai): the three chickens stand together in front of their corrugated wall. The wall's ribs move with the music like an equaliser, and each chicken bobs to its own part of the sound.
+- When the DVD logo hits a corner, a new wall colour washes in from that corner. The logo is switched on with this look and steers towards the corners, so it happens often.
+- New DVD logo look, Câtiva disc: the CÂTIVA MIHAI lettering on a spinning disc. It turns once round, then rests upright so it can be read.
 
 ## 1.9.96
 - Copying a YouTube playlist to Spotify is much more accurate. Minapp now compares every word of the video's title and its channel with what Spotify offers, whatever way the uploader wrote it: "Artist - Song", "Song | Artist", Artist "Song", or only the song's name.

@@ -578,7 +578,7 @@ ipcMain.handle('milk:mihai', () => {
   try {
     const { pathToFileURL } = require('url');
     const dir = path.join(__dirname, 'mihai');
-    return fs.readdirSync(dir).filter((n) => /\.mp4$/i.test(n) && !n.startsWith('.')).sort().map((n) => ({ name: 'DREAM ' + n.replace(/^\D*|\.[^.]+$/g, ''), url: pathToFileURL(path.join(dir, n)).href }));
+    return fs.readdirSync(dir).filter((n) => /\.webm$/i.test(n) && !n.startsWith('.')).sort().map((n) => ({ name: 'DREAM ' + n.replace(/^\D*|\.[^.]+$/g, ''), url: pathToFileURL(path.join(dir, n)).href }));
   } catch (e) { log('mihai clips list failed: ' + e.message); return []; }
 });
 ipcMain.on('milk:loops-open', () => { try { fs.mkdirSync(loopsDir(), { recursive: true }); shell.openPath(loopsDir()); } catch {} });
@@ -3269,11 +3269,11 @@ function milkMenuItems(own) {
       { label: 'XP+ (Windows XP and Rave together)', type: 'radio', checked: m.category === 'xpplus', click: () => milkSend('cat:xpplus') },
       { label: 'Rave', type: 'radio', checked: m.category === 'rave', click: () => milkSend('cat:rave') },
       { label: 'Rave+ (your VJ clips, beat effects)', type: 'radio', checked: m.category === 'raveplus', click: () => milkSend('cat:raveplus') },
-      { label: 'Mihai (3 dream clips, DVD logo corner colours)', type: 'radio', checked: m.category === 'mihai', click: () => milkSend('cat:mihai') },
+      { label: 'Mihai (your 3 chickens, DVD logo corner colours)', type: 'radio', checked: m.category === 'mihai', click: () => milkSend('cat:mihai') },
     ] },
     { label: 'DVD logo', submenu: [
     { label: 'Show the bouncing logo', type: 'checkbox', checked: !!m.dvd, click: () => milkSend('dvd') },
-    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape']]
+    { label: 'Logo look', submenu: [['pixel', 'Pixel'], ['classic', 'Classic'], ['neon', 'Neon'], ['chrome', 'Chrome'], ['vhs', 'VHS tape'], ['cativa', 'Câtiva disc (spinning)']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdStyle || 'pixel') === k, click: () => milkSend('dvdStyle:' + k) })) },
     { label: 'Logo size', submenu: [['tiny', 'Tiny'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['huge', 'Huge']]
       .map(([k, label]) => ({ label, type: 'radio', checked: (m.dvdSize || 'medium') === k, click: () => milkSend('dvdSize:' + k) })) },
