@@ -1,5 +1,8 @@
 # What's new in Minapp
 
+## 1.9.99
+- The Câtiva Mihai CD no longer loops from corner to corner. It wanders round the picture and hits a corner perfectly only once in a while, about every one to three minutes. The same goes for any logo while the chickens are on.
+
 ## 1.9.98
 - Milkdrop runs smoother, above all with the chickens and the Câtiva Mihai CD on: they are now moved and faded by the graphics chip instead of being redrawn for every frame.
 - On screens that refresh 120 times a second (MacBook Pro), Milkdrop now keeps to a steady 60 frames a second instead of trying for 120 and dropping frames.
