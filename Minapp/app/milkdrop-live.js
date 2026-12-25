@@ -370,7 +370,7 @@ export async function initMilkLive(webamp, api, media) {
     const g = cv.getContext('2d'), cg = cd.getContext('2d'), had = new Map();
     const css = (e, k, v) => { const o = had.get(e) || had.set(e, {}).get(e); if (o[k] !== v) { o[k] = v; e.style[k] = v; } }; // only real changes reach the page
     let painted = '';
-    let x = 30, y = 20, dx = 1, dy = 1, hue = S.dvdStyle === 'cativa' ? 350 : Math.random() * 360, last = 0, flashUntil = 0, vxm = 1, plan = '';
+    let x = 30, y = 20, dx = 1, dy = 1, hue = S.dvdStyle === 'cativa' ? 350 : Math.random() * 360, last = 0, flashUntil = 0, vxm = 1, plan = '', due = 0;
     const corner = { n: 0, x: 0, y: 0 }; // corner hits (and which corner), read by the MIHAI chicken in the same window
     return {
       cv: box, corner,
@@ -388,15 +388,25 @@ export async function initMilkLive(webamp, api, media) {
         // a corner: both walls in the same frame; for the CD and with a MIHAI chicken also one wall within 2% of the corner
         const aim = S.mihai || disc, near = aim && ts > flashUntil && ((hx && (y < r.h * 0.02 || y + lh > r.h * 0.98)) || (hy && (x < r.w * 0.02 || x + lw > r.w * 0.98)));
         if ((hx && hy) || near) { flashUntil = ts + 900; corner.n++; corner.x = x + lw / 2 > r.w / 2 ? 1 : 0; corner.y = y + lh / 2 > r.h / 2 ? 0 : 1; }
-        // CD, or the MIHAI chickens: at the start and after every corner, plan the way to a next corner, one to three crossings away, by the
-        // horizontal speed only, and keep to it until it gets there; a resized window starts a new plan
-        const size = r.w + 'x' + r.h + 'x' + lw;
+        // CD, or the MIHAI chickens: it wanders freely, a slightly different angle after every bounce, so it never repeats a path and
+        // keeps clear of the corners. Every one to two and a half minutes it takes a way that ends in a corner, a few bounces later
+        const size = r.w + 'x' + r.h + 'x' + lw, hit = flashUntil === ts + 900;
         if (!aim) { vxm = 1; plan = ''; }
-        else if (plan !== size || flashUntil === ts + 900) {
-          const maxX = r.w - lw, maxY = r.h - lh, vy = sp * 0.78, ways = [];
-          const tx0 = dx > 0 ? maxX - x : x, ty0 = dy > 0 ? maxY - y : y;
-          for (let m = 0; m <= 2; m++) for (let n = 0; n <= 4; n++) { const T = (ty0 + m * maxY) / vy, v = (tx0 + n * maxX) / T / sp; if (T > 2.5 && v > 0.65 && v < 1.6) ways.push(v); }
-          plan = size; vxm = ways.length ? ways[Math.floor(Math.random() * ways.length)] : 1;
+        else {
+          if (!due) due = ts + 25000 + Math.random() * 20000;
+          if (hit) due = ts + 60000 + Math.random() * 90000;
+          if (hit || (plan && plan !== size)) plan = '';
+          if ((hx || hy) && !plan) {
+            const maxX = r.w - lw, maxY = r.h - lh, vy = sp * 0.78, ways = [];
+            const tx0 = dx > 0 ? maxX - x : x, ty0 = dy > 0 ? maxY - y : y;
+            if (ts > due) for (let m = 0; m <= 3; m++) for (let n = 0; n <= 3; n++) { const v = (tx0 + n * maxX) / ((ty0 + m * maxY) / vy) / sp; if (m + n >= 2 && v > 0.8 && v < 1.25) ways.push(v); }
+            if (ways.length) { plan = size; vxm = ways[Math.floor(Math.random() * ways.length)]; }
+            else for (let i = 0; i < 12; i++) {
+              vxm = 0.8 + Math.random() * 0.45;
+              const tx = tx0 / (sp * vxm), ty = ty0 / vy, left = tx < ty ? (ty0 - tx * vy) / maxY : (tx0 - ty * sp * vxm) / maxX; // how far from the corner it meets the next wall
+              if (left > 0.08 && left < 0.92) break;
+            }
+          }
         }
         const lit = ts < flashUntil ? (flashUntil - ts) / 900 : 0;
         css(cv, 'display', disc ? 'none' : 'block'); css(cd, 'display', disc ? 'block' : 'none'); css(halo, 'display', disc ? 'block' : 'none');
