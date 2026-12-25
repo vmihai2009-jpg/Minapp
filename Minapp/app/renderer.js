@@ -75,9 +75,9 @@
     }
   }
   {
-    const minGap = () => { // the in-app Milkdrop's frame rate comes from Milkdrop settings (60 / 30); without a choice: full speed on Windows, 30 on a Mac
+    const minGap = () => { // the in-app Milkdrop's frame rate comes from Milkdrop settings (60 / 30); without a choice: full speed on Windows, 30 on a Mac. 13 ms = 60 a second, also on a 120 Hz screen
       const f = window.__milkFps;
-      return milkOpen ? (f === 60 ? 0 : f === 30 ? 30 : isMacUi ? 30 : 0) : 30;
+      return milkOpen ? (f === 60 ? 13 : f === 30 ? 30 : isMacUi ? 30 : 0) : 30;
     }; // ms between admitted frames (30 = about 30 fps)
     const nativeRaf = window.requestAnimationFrame.bind(window), nativeCaf = window.cancelAnimationFrame.bind(window);
     let nextId = 1, lastAdmit = 0;
