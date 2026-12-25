@@ -218,6 +218,15 @@ export async function initMilkLive(webamp, api, media) {
     aud = { B: Math.min(1, b / audPk), L: Math.min(1, l / audLk), K, M: Math.pow(m / audMk, 2), H: Math.pow(h / audHk, 2) };
     return aud;
   }
+  // where Webamp draws Milkdrop in the player window. Its Milkdrop window has no id of its own: it is the big canvas inside Webamp
+  // that is not part of the player. Looked up twice a second, measured once a frame
+  let milkEl = null, milkElAt = 0, milkR = null, milkRAt = -1;
+  const milkRect = (ts) => {
+    if (ts === milkRAt) return milkR; milkRAt = ts;
+    if (!milkEl || !milkEl.isConnected || ts - milkElAt > 500) { milkElAt = ts; milkEl = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')) || null; }
+    const b = milkEl && milkEl.getBoundingClientRect();
+    return (milkR = b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null);
+  };
   let inLast = 0;
   function layerInTick(ts) {
     requestAnimationFrame(layerInTick);
@@ -226,8 +235,7 @@ export async function initMilkLive(webamp, api, media) {
     if (!milkOpen()) { if (layerIn) layerIn.draw(ts, null, aud, 1); return; }
     if (!layerIn && !layerItem) return;
     if (!layerIn) { layerIn = layerSurface(document, window, api.log, loopFailed, () => S.blendSec || 1.5); layerIn.show(layerItem); }
-    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
-    layerIn.draw(ts, b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null, audioNow(ts), 0.75);
+    layerIn.draw(ts, milkRect(ts), audioNow(ts), 0.75);
   }
   requestAnimationFrame(layerInTick);
 
@@ -309,22 +317,18 @@ export async function initMilkLive(webamp, api, media) {
   // CÂTIVA MIHAI lettering round the ring. It turns at one constant speed, a full turn in 4 seconds, in steps so small
   // (1.5 degrees, one per frame) that it looks smooth -----
   const cativaArt = new Image(); cativaArt.src = CATIVA_MASK;
-  const CD = 97, CD_STEPS = 240, cdFrames = new Map();
-  function cativaCd(hue, step) { // one position of the disc, in one colour
-    const key = hue + '|' + step; let cv = cdFrames.get(key);
-    if (cv) return cv;
-    const ready = cativaArt.complete && cativaArt.naturalWidth;
-    if (cdFrames.size > 2 * CD_STEPS) cdFrames.clear();
-    cv = document.createElement('canvas'); cv.width = cv.height = CD;
-    const g = cv.getContext('2d', { willReadFrequently: true }), R = (CD - 1) / 2;
-    g.fillStyle = `hsl(${hue} 82% 40%)`; g.fillRect(0, 0, CD, CD);
-    g.save(); g.translate(CD / 2, CD / 2); g.rotate(step / CD_STEPS * Math.PI * 2);
-    if (ready) { g.imageSmoothingQuality = 'high'; g.drawImage(cativaArt, -CD / 2, -CD / 2, CD, CD); }
-    g.restore();
-    const im = g.getImageData(0, 0, CD, CD), p = im.data;
+  // The lettering of each step is drawn once and kept; the colour goes under it and the rim, hub and light over it, so a new
+  // colour costs nothing and no frame works pixel by pixel.
+  const CD = 97, CD_STEPS = 240, cdText = [];
+  let cdLid = null;
+  const cdCanvas = () => { const c = document.createElement('canvas'); c.width = c.height = CD; return c; };
+  function cativaLid() { // everything that does not turn: rim, clear ring, glints, the light, and what is cut away (the hole, outside)
+    const cv = cdCanvas(), cut = cdCanvas(), g = cv.getContext('2d'), h = cut.getContext('2d'), R = (CD - 1) / 2;
+    const im = g.createImageData(CD, CD), p = im.data, cm = h.createImageData(CD, CD), q = cm.data;
     for (let j = 0; j < CD; j++) for (let i = 0; i < CD; i++) {
       const x = i - R, y = j - R, r = Math.hypot(x, y), o = (j * CD + i) * 4;
-      if (r > R + 0.3 || r < 4.6) { p[o + 3] = 0; continue; } // outside, and the hole
+      if (r > R + 0.3 || r < 4.6) continue; // outside, and the hole
+      q[o + 3] = 255;
       let c = null;
       if (r > R - 1.2) c = [110, 114, 128];                   // outer edge
       else if (r > R - 2.6) c = [214, 218, 228];              // silver rim
@@ -333,36 +337,47 @@ export async function initMilkLive(webamp, api, media) {
       else if (r < 14.3) c = [140, 144, 158];
       // the light falls from one side and stays there while the disc turns under it
       const a = Math.atan2(y, x) * 2 + 1.7, sh = Math.pow(Math.max(0, Math.cos(a)), 10) * (c ? 0.5 : 0.22);
-      for (let k = 0; k < 3; k++) { const v = c ? c[k] : p[o + k]; p[o + k] = v + (255 - v) * sh; }
-      p[o + 3] = 255;
+      for (let k = 0; k < 3; k++) p[o + k] = c ? c[k] + (255 - c[k]) * sh : 255;
+      p[o + 3] = c ? 255 : 255 * sh;
     }
-    g.putImageData(im, 0, 0);
+    g.putImageData(im, 0, 0); h.putImageData(cm, 0, 0);
     [[-8, -7, '#ffd6f2'], [-9, -5, '#c9e8ff'], [-7, -9, '#fff4c4'], [7, 8, '#d6ffe0'], [8, 7, '#ffd6f2']].forEach(([x, y, c]) => { g.fillStyle = c; g.fillRect(R + x, R + y, 1, 1); });
-    if (ready) cdFrames.set(key, cv);
-    return cv;
+    return { cv, cut };
   }
-  // stamped at a whole number of screen pixels per CD pixel where there is room, so the pixels stay even
-  function cativaDraw(g, x, y, d, hue, ts, k) {
-    const f = cativaCd(hue, Math.floor((ts || 0) / 4000 * CD_STEPS) % CD_STEPS);
-    g.imageSmoothingEnabled = d * k < CD * 1.5; g.imageSmoothingQuality = 'high';
-    g.drawImage(f, Math.round(x * k) / k, Math.round(y * k) / k, d, d);
+  const cativaStep = (ts) => Math.floor((ts || 0) / 4000 * CD_STEPS) % CD_STEPS;
+  function cativaPaint(g, hue, step) { // the disc at its own size (CD x CD pixels)
+    if (!cdLid) cdLid = cativaLid();
+    let t = cdText[step];
+    if (!t && cativaArt.complete && cativaArt.naturalWidth) {
+      t = cdText[step] = cdCanvas(); const c = t.getContext('2d');
+      c.translate(CD / 2, CD / 2); c.rotate(step / CD_STEPS * Math.PI * 2); c.imageSmoothingQuality = 'high'; c.drawImage(cativaArt, -CD / 2, -CD / 2, CD, CD);
+    }
+    g.globalCompositeOperation = 'copy'; g.drawImage(cdLid.cut, 0, 0);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = `hsl(${hue} 82% 40%)`; g.fillRect(0, 0, CD, CD);
+    g.globalCompositeOperation = 'source-atop'; if (t) g.drawImage(t, 0, 0); g.drawImage(cdLid.cv, 0, 0);
   }
+  // shown at a whole number of screen pixels per CD pixel where there is room, so the pixels stay even
   const cativaSize = (d, k) => (d * k < CD * 1.5 ? d : Math.round(d * k / CD) * CD / k);
   function hsl2rgb(h, s1, l) { const a = s1 * Math.min(l, 1 - l), f = (n) => { const kk = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(kk - 3, 9 - kk, 1))); }; return [f(0), f(8), f(4)]; }
   function dvdSurface(doc, win) {
-    const cv = doc.createElement('canvas');
-    cv.style.cssText = 'position:fixed;pointer-events:none;z-index:100;display:none';
-    doc.body.appendChild(cv);
-    const g = cv.getContext('2d');
+    // the logo is a small picture that is moved about; it is only repainted when its colour, size or glow changes (the CD: every
+    // step it turns, at its own 97 pixels). The box round it clips the glow at the edges of the picture
+    const box = doc.createElement('div'); box.style.cssText = 'position:fixed;pointer-events:none;z-index:100;display:none;overflow:hidden';
+    const it = 'position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;';
+    const cv = doc.createElement('canvas'), halo = doc.createElement('div'), cd = doc.createElement('canvas'); cv.style.cssText = it; cd.width = cd.height = CD;
+    cd.style.cssText = it; halo.style.cssText = it + 'will-change:transform,opacity;border-radius:50%';
+    box.append(halo, cv, cd); doc.body.appendChild(box);
+    const g = cv.getContext('2d'), cg = cd.getContext('2d'), had = new Map();
+    const css = (e, k, v) => { const o = had.get(e) || had.set(e, {}).get(e); if (o[k] !== v) { o[k] = v; e.style[k] = v; } }; // only real changes reach the page
+    let painted = '';
     let x = 30, y = 20, dx = 1, dy = 1, hue = S.dvdStyle === 'cativa' ? 350 : Math.random() * 360, last = 0, flashUntil = 0, vxm = 1, plan = '';
     const corner = { n: 0, x: 0, y: 0 }; // corner hits (and which corner), read by the MIHAI chicken in the same window
     return {
-      cv, corner,
+      cv: box, corner,
       draw(ts, r) {
-        if (!r || r.w < 40 || r.h < 30) { cv.style.display = 'none'; last = 0; return; }
-        const k = Math.min(win.devicePixelRatio || 1, 2), W = Math.round(r.w * k), H = Math.round(r.h * k);
-        cv.style.display = 'block'; cv.style.left = r.l + 'px'; cv.style.top = r.t + 'px'; cv.style.width = r.w + 'px'; cv.style.height = r.h + 'px';
-        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+        if (!r || r.w < 40 || r.h < 30) { css(box, 'display', 'none'); last = 0; return; }
+        const k = Math.min(win.devicePixelRatio || 1, 2);
+        css(box, 'display', 'block'); css(box, 'left', r.l + 'px'); css(box, 'top', r.t + 'px'); css(box, 'width', r.w + 'px'); css(box, 'height', r.h + 'px');
         const disc = S.dvdStyle === 'cativa', lw = disc ? cativaSize(Math.min(dvdWidth(r.w), r.h * 0.5), k) : dvdWidth(r.w), lh = disc ? lw : lw * 0.52, sp = r.w * 0.13;
         const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
         x += dx * sp * vxm * dt; y += dy * sp * 0.78 * dt;
@@ -383,16 +398,28 @@ export async function initMilkLive(webamp, api, media) {
           for (let m = 0; m <= 2; m++) for (let n = 0; n <= 4; n++) { const T = (ty0 + m * maxY) / vy, v = (tx0 + n * maxX) / T / sp; if (T > 2.5 && v > 0.65 && v < 1.6) ways.push(v); }
           plan = size; vxm = ways.length ? ways[Math.floor(Math.random() * ways.length)] : 1;
         }
-        g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, r.w, r.h);
-        const spr = disc ? null : dvdSprite(S.dvdStyle, Math.round(hue), lw, lh, k);
-        if (ts < flashUntil) { g.shadowColor = '#fff'; g.shadowBlur = lw * 0.35 * ((flashUntil - ts) / 900); }
-        else { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = S.dvdStyle === 'pixel' ? 0 : lw * 0.05; }
-        g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
-        if (disc) cativaDraw(g, x, y, lw, Math.round(hue), ts, k); else g.drawImage(spr, Math.round(x), Math.round(y), lw, lh);
-        g.shadowBlur = 0;
+        const lit = ts < flashUntil ? (flashUntil - ts) / 900 : 0;
+        css(cv, 'display', disc ? 'none' : 'block'); css(cd, 'display', disc ? 'block' : 'none'); css(halo, 'display', disc ? 'block' : 'none');
+        if (disc) {
+          const px = Math.round(x * k) / k, py = Math.round(y * k) / k, key = Math.round(hue) + '|' + cativaStep(ts) + '|' + cativaArt.complete;
+          if (key !== painted) { painted = key; cativaPaint(cg, Math.round(hue), cativaStep(ts)); }
+          css(cd, 'imageRendering', lw * k < CD * 1.5 ? 'auto' : 'pixelated'); css(cd, 'transform', `translate(${px}px,${py}px) scale(${lw / CD})`);
+          css(halo, 'width', lw + 'px'); css(halo, 'height', lw + 'px'); css(halo, 'transform', `translate(${px}px,${py}px)`);
+          css(halo, 'boxShadow', lit ? `0 0 ${Math.round(lw * 0.3)}px ${Math.round(lw * 0.06)}px #fff` : `0 0 ${Math.round(lw * 0.05)}px rgba(0,0,0,.55)`); css(halo, 'opacity', lit ? lit.toFixed(2) : '1');
+        } else {
+          const m = Math.ceil(lw * 0.4), glow = Math.ceil(lit * 12), key = [S.dvdStyle, Math.round(hue), lw, k, glow].join('|');
+          if (key !== painted) {
+            painted = key; cv.width = Math.ceil((lw + 2 * m) * k); cv.height = Math.ceil((lh + 2 * m) * k); css(cv, 'width', cv.width / k + 'px'); css(cv, 'height', cv.height / k + 'px');
+            g.setTransform(k, 0, 0, k, 0, 0);
+            if (glow) { g.shadowColor = '#fff'; g.shadowBlur = lw * 0.35 * glow / 12; } else { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = S.dvdStyle === 'pixel' ? 0 : lw * 0.05; }
+            g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
+            g.drawImage(dvdSprite(S.dvdStyle, Math.round(hue), lw, lh, k), m, m, lw, lh);
+          }
+          css(cv, 'transform', `translate(${Math.round(x) - m}px,${Math.round(y) - m}px)`);
+        }
       },
-      hide() { cv.style.display = 'none'; last = 0; },
-      remove() { cv.remove(); },
+      hide() { css(box, 'display', 'none'); last = 0; },
+      remove() { box.remove(); },
     };
   }
   // ----- MIHAI: a chicken on top of the visuals, under the logo -----
@@ -403,19 +430,15 @@ export async function initMilkLive(webamp, api, media) {
   }
   function mihaiNext() { if (mihaiIn) mihaiIn.next(); if (out && out.mihai) out.mihai.next(); }
   let dvdIn = null;
-  const milkRect = () => { // where Webamp draws Milkdrop in the player window
-    const el = [...document.querySelectorAll('#webamp canvas')].find((c) => c.width > 100 && !c.closest('#main-window')), b = el && el.getBoundingClientRect();
-    return b && b.width ? { l: b.left, t: b.top, w: b.width, h: b.height } : null;
-  };
   function dvdInTick(ts) {
     requestAnimationFrame(dvdInTick);
     const mOn = S.mihai && mihai.length && milkOpen();
     if (!mOn && mihaiIn) { mihaiIn.remove(); mihaiIn = null; }
-    if (mOn && !mihaiIn) mihaiIn = mihaiSurface(document, api.log, mihai.map((m) => m.url));
-    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(), null, audioNow(ts));
+    if (mOn && !mihaiIn) mihaiIn = mihaiSurface(document, api.log, mihai);
+    if (mOn && !S.dvd) mihaiIn.draw(ts, milkRect(ts), null, audioNow(ts));
     if (!S.dvd || !milkOpen()) { if (dvdIn) dvdIn.hide(); return; }
     if (!dvdIn) dvdIn = dvdSurface(document, window);
-    const r = milkRect();
+    const r = milkRect(ts);
     dvdIn.draw(ts, r);
     if (mihaiIn) mihaiIn.draw(ts, r, dvdIn.corner, audioNow(ts));
   }
@@ -555,7 +578,7 @@ export async function initMilkLive(webamp, api, media) {
     const loop = (ts) => {
       if (!out || out.win !== w || w.closed) { closed(); return; }
       out.raf = w.requestAnimationFrame(loop);
-      const gap = S.fps >= 60 ? 0 : 1000 / S.fps - 2;
+      const gap = 1000 / S.fps - 3.5; // also at 60: a 120 Hz screen (MacBook Pro) would otherwise ask for twice the work, and drop frames
       if (gap && ts - out.last < gap) return;
       if (out.last) noteFrame(ts - out.last);
       if (!out.tickAt || ts - out.tickAt > 250) { out.tickAt = ts; if (Date.now() - lastTick > 400) clockTick(false, 'out'); }
@@ -564,7 +587,7 @@ export async function initMilkLive(webamp, api, media) {
       if (layerItem || out.layer) { if (!out.layer) { out.layer = layerSurface(d, w, api.log, loopFailed, () => S.blendSec || 1.5); out.layer.show(layerItem); } out.layer.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, audioNow(ts), 0.6 * S.quality); }
       if (S.dvd) { if (!out.dvd) out.dvd = dvdSurface(d, w); out.dvd.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }); }
       else if (out.dvd) { out.dvd.remove(); out.dvd = null; }
-      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai.map((m) => m.url)); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, out.dvd && out.dvd.corner, audioNow(ts)); }
+      if (S.mihai && mihai.length) { if (!out.mihai) out.mihai = mihaiSurface(d, api.log, mihai); out.mihai.draw(ts, black ? null : { l: 0, t: 0, w: w.innerWidth, h: w.innerHeight }, out.dvd && out.dvd.corner, audioNow(ts)); }
       else if (out.mihai) { out.mihai.remove(); out.mihai = null; }
       if (black && performance.now() - blackAt > 800) return; // faded out: nothing to draw
       try { out.viz.render(); } catch (e) { api.log('output render failed: ' + e.message); }
@@ -743,7 +766,7 @@ export async function initMilkLive(webamp, api, media) {
       const g = logoPrev.getContext('2d'), hue = Math.round(Date.now() / 40) % 360, lw = 44 * Math.max(0.6, Math.min(1, dvdWidth(275) / 100));
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 96, 40); g.setTransform(2, 0, 0, 2, 0, 0);
       g.imageSmoothingEnabled = S.dvdStyle !== 'pixel';
-      if (S.dvdStyle === 'cativa') { const dd = 19; cativaDraw(g, (48 - dd) / 2, 0.5, dd, 350, Date.now(), 2); } else g.drawImage(dvdSprite(S.dvdStyle, hue, lw, lw * 0.52, 2), (48 - lw) / 2, (20 - lw * 0.52) / 2, lw, lw * 0.52);
+      if (S.dvdStyle === 'cativa') { const dd = 19; const cd = cdCanvas(); cativaPaint(cd.getContext('2d'), 350, cativaStep(Date.now())); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(cd, (48 - dd) / 2, 0.5, dd, dd); } else g.drawImage(dvdSprite(S.dvdStyle, hue, lw, lw * 0.52, 2), (48 - lw) / 2, (20 - lw * 0.52) / 2, lw, lw * 0.52);
     }
     setText(extra.state, flashText && Date.now() < flashUntil ? flashText : stateLine());
     setText(extra.now, clip('NOW: ' + (plain(nameOf(cur)) || '...'), 52));

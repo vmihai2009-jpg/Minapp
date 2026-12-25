@@ -578,7 +578,8 @@ ipcMain.handle('milk:mihai', () => {
   try {
     const { pathToFileURL } = require('url');
     const dir = path.join(__dirname, 'mihai');
-    return fs.readdirSync(dir).filter((n) => /\.webm$/i.test(n) && !n.startsWith('.')).sort().map((n) => ({ name: 'DREAM ' + n.replace(/^\D*|\.[^.]+$/g, ''), url: pathToFileURL(path.join(dir, n)).href }));
+    const url = (n) => pathToFileURL(path.join(dir, n)).href; // each chicken is two drawings, -a and -b
+    return fs.readdirSync(dir).filter((n) => /-a\.webp$/i.test(n) && !n.startsWith('.')).sort().map((n) => ({ a: url(n), b: url(n.replace(/-a\.webp$/i, '-b.webp')) }));
   } catch (e) { log('mihai clips list failed: ' + e.message); return []; }
 });
 ipcMain.on('milk:loops-open', () => { try { fs.mkdirSync(loopsDir(), { recursive: true }); shell.openPath(loopsDir()); } catch {} });
